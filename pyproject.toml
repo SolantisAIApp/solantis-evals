@@ -1,0 +1,46 @@
+[project]
+name = 'solantis-evals'
+version = '0.1.0'
+description = 'Evaluates systems that fill missing values in tabular data against a known ground truth.'
+authors = [{name = 'alexahepburn'}]
+readme = 'README.md'
+license = 'Apache-2.0'
+requires-python = '>=3.11,<3.14'
+dependencies = ['polars>=1.44.2,<2.0.0', 'pyyaml>=6.0,<7.0']
+
+[project.scripts]
+solantis-evals = 'solantis_evals.cli:main'
+
+[tool.poetry]
+packages = [{ include = 'solantis_evals', from = 'src' }]
+
+[tool.poetry.group.dev.dependencies]
+ruff = "^0.12.8"
+mypy = "^1.17.1"
+types-pyyaml = "^6.0"
+
+[build-system]
+requires = ['poetry-core>=2.0.0,<3.0.0']
+build-backend = 'poetry.core.masonry.api'
+
+[tool.ruff]
+line-length = 80
+src = ['src']
+
+[tool.ruff.format]
+quote-style = 'single'
+
+[tool.ruff.lint]
+select = ['E', 'F', 'Q', 'I']
+ignore = ["Q000", "Q003"]
+
+[tool.ruff.lint.flake8-quotes]
+inline-quotes = 'single'
+docstring-quotes = 'double'
+multiline-quotes = 'double'
+avoid-escape = true
+
+[tool.mypy]
+python_version = '3.11'
+disallow_untyped_defs = true
+no_implicit_optional = true
