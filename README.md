@@ -3,24 +3,77 @@
 Evaluates systems that fill missing values in tabular data against a known
 ground truth.
 
-It compares what a system filled with what is true, cell by cell, and
-measures what each run cost and how long it took. Every score has a target,
-and every target is configurable. It works for any system that takes a table
-with gaps and returns the same table with some of them filled, whether an AI
-agent, a rule-based pipeline or a statistical imputer.
+It runs a system on a set of test cases, compares what the system filled with
+what is true, cell by cell, and measures how long each run took. Every score
+has a target, and every target is configurable. It works for any system that
+takes a table with gaps and returns the same table with some of them filled,
+whether an AI agent, a rule-based pipeline or a statistical imputer.
 
-## What it compares
+## Test cases
 
-Three tables with the same rows and the same columns, as CSV or Parquet:
+A test case is one folder. It holds the table the system gets, the ground
+truth, any source tables, any accepted answers, and a `test_case.yaml` that
+names them:
 
-| Table | What it is |
+```text
+test_cases/medicines/
+    test_case.yaml
+    medicines.csv                 input: the table with its gaps
+    medicines_truth.csv           ground truth
+    drug_register.parquet         source table
+    accepted_answers.json         cells with several correct values
+```
+
+`test_case.yaml`:
+
+```yaml
+input: medicines.csv
+truth: medicines_truth.csv
+sources: [drug_register.parquet]          # optional
+accepted_answers: accepted_answers.json   # optional
+```
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `input` | yes | The table given to the system, with its missing cells |
+| `truth` | yes | The same table with every value that can be known filled in, and empty where a cell cannot be known and must stay empty |
+| `sources` | no | For systems that fill from other tables: the source tables given to the system with the input |
+| `accepted_answers` | no | Cells with several correct values, see below |
+
+Tables, the input, the ground truth, the sources and the system's output,
+are `.csv` or `.parquet` files. Paths in `test_case.yaml` are relative to the
+test case folder, or storage addresses starting with `s3://`, `gs://` or
+`az://`. Input, ground truth and output must have the same columns and the
+same rows in the same order, since rows are matched by their position.
+
+### Accepted answers
+
+Some cells have several correct values. Ibuprofen, for example, is sold under
+the brand names Advil, Motrin and Nurofen, so a `brand_name` cell for it is
+correct with any of the three. `accepted_answers.json` lists such cells, one
+entry per cell:
+
+```json
+[
+  {"row": 12, "column": "brand_name", "values": ["Advil", "Motrin", "Nurofen"]},
+  {"row": 30, "column": "brand_name", "values": ["Tylenol", "Panadol"]}
+]
+```
+
+| Field | What it is |
 | --- | --- |
-| Input | The table as given to the system, with its missing cells |
-| Output | The table the system returned |
-| Ground truth | The same table with every value that can be known filled in, and empty where a cell cannot be known and must stay empty |
+| `row` | The row's position in the table, counting from 0 |
+| `column` | The column's name |
+| `values` | Every value that is correct for this cell |
 
-A cell is missing when it is empty or holds only spaces. Rows are matched by
-their position, so the three tables must be in the same row order.
+For a cell listed here, a filled value is correct when it is one of `values`.
+Every other cell is compared with the ground truth only.
+
+## What counts as missing
+
+A cell is missing when it has no value, or when its text is empty or holds
+only spaces. If your data marks gaps with other text, such as `N/A` or `-`,
+add it in the configuration.
 
 ## What it counts
 
@@ -28,72 +81,69 @@ Every cell falls into exactly one group.
 
 | Cell in the input | Ground truth | Output | Group |
 | --- | --- | --- | --- |
-| Missing | Has a value | The same value | Correct fill |
-| Missing | Has a value | A different value | Wrong fill |
+| Missing | Has a value | A correct value | Correct fill |
+| Missing | Has a value | Another value | Wrong fill |
 | Missing | Has a value | Empty | Missed |
 | Missing | Empty | Has a value | Made-up fill |
 | Missing | Empty | Empty | Rightly left empty |
 | Has a value | | The same value | Original kept |
 | Has a value | | Changed or emptied | Original changed |
 
-Two values are the same when they are equal as numbers, as dates, or as
-text without surrounding spaces. Text is case-sensitive. A dataset can add
-rules for values that mean the same, for example two accepted names of one
-city.
+Values are compared as numbers, as dates, or as text without surrounding
+spaces. Text is case-sensitive.
 
-## Scores for one run
+## Scores of one run
 
-### Quality
-
-Each quality score is reported for the whole table and for each column.
+The quality scores are reported for the whole table and for each column.
 
 | Score | Formula | Question it answers | Default target |
 | --- | --- | --- | --- |
 | Accuracy | Correct fills / all fills | Can the filled values be trusted? | At least 85% |
 | Recall | Correct fills / cells that can be filled | How much of what could be filled was filled? | At least 70% |
-| Fabrication | Made-up fills / cells that must stay empty | Did the system invent values that do not exist? | At most 3% |
+| Fabrication | Made-up fills / cells that must stay empty | Did the system invent values that do not exist? | 0% |
 | Non-destructiveness | Originals kept / all original cells | Did the system leave the given data alone? | 100% |
+| Time | Seconds from handing the input to the system until its output is returned | Does a run finish in a time users accept? | At most 240 seconds |
 
-"All fills" are the correct, wrong and made-up fills together.
-
-### Cost and time
-
-The system under test reports what a run cost and how long it took. Each is
-compared with its target.
-
-| Score | What is measured | Question it answers | Default target |
-| --- | --- | --- | --- |
-| Cost | Cost of the run | Is a run affordable? | At most $2 |
-| Time | Time from submitting the table to receiving the result | Does a run finish in a time users accept? | At most 4 minutes |
+"All fills" are the correct, wrong and made-up fills together. A run meets
+its targets when every score meets its target.
 
 ## Scores across runs
 
-A single run does not show whether a system is good or was lucky, so each
-dataset is run several times: 3 times by default, and 10 times when the 3
-runs disagree.
+A system built on AI models rarely returns the same output twice, so a single
+run can meet its targets by chance. Each test case is therefore run several
+times, 3 by default.
 
-| Score | Formula | Question it answers |
-| --- | --- | --- |
-| Reliability | Runs that meet every target / runs of one dataset | Does the system reach its targets repeatedly, or by chance? |
-| Generalization | Datasets whose runs meet every target / datasets | Does the system work across different kinds of data? |
+| Score | Formula | Question it answers | Default target |
+| --- | --- | --- | --- |
+| Run pass rate | Runs that meet every target / runs of the test case | Does the system meet its targets reliably, or by chance? | At least 90% |
+| Generalization rate | Test cases that pass / test cases | Does the system work across different test cases? | 100% |
 
-## Targets
+A test case passes when its run pass rate meets the target. When its runs
+disagree, some meeting every target and some not, raise the number of runs,
+e.g. to 10, and rerun only those test cases. The generalization rate only
+shows that a system generalizes when the test cases differ from each other,
+e.g. in their kind of data, their size and how their gaps can be filled.
 
-The default targets are the ones Solantis uses. Set your own in a targets
-file, for the whole evaluation or for one dataset:
+## Configuration
+
+Every setting has a default, listed and explained in
+[`default_config.yaml`](src/solantis_evals/default_config.yaml): what counts
+as missing, the targets, the number of runs, the pass rates, the test cases,
+the results folder and the system version. The default targets are the ones
+Solantis uses. To change settings, write a YAML file with only the settings
+you change; everything else keeps its default:
 
 ```yaml
-accuracy: 0.85
-recall: 0.70
-fabrication: 0.03
-non_destructiveness: 1.0
-cost_usd: 2.0
-time_seconds: 240
-runs_per_dataset: 3
+targets:
+  min_recall: 0.8
+  max_time_seconds: 600
+runs_per_test_case: 10
+test_cases:
+  - test_cases/medicines
+  - s3://my-bucket/test_cases/invoices
+system_version: 1.2.0
 ```
 
 ## Status
 
-Under construction. Installation and usage follow with the first release.
-The same approach applies to other work on tabular data, such as systems
-that improve data quality, and the package will be extended to cover them.
+Currently in development.
