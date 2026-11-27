@@ -181,7 +181,10 @@ def fill_table(
 | --- | --- |
 | `input_path` | The test case's input table, the table with the gaps |
 | `source_paths` | The test case's source tables, which the system may use to fill the gaps |
-| `output_dir` | An empty folder for this run, to write the filled table into |
+| `output_dir` | An empty local folder for this run, to write the filled table into |
+
+`input_path` and `source_paths` are local paths for a local test case and
+storage addresses such as `s3://…` for a test case in storage.
 
 The function returns a `SystemOutput`:
 
