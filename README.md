@@ -9,6 +9,19 @@ has a target, and every target is configurable. It works for any system that
 takes a table with gaps and returns the same table with some of them filled,
 whether an AI agent, a rule-based pipeline or a statistical imputer.
 
+## Installation
+
+```bash
+pip install "solantis-evals @ git+https://github.com/SolantisAIApp/solantis-evals.git"
+```
+
+For test cases in cloud storage, add the matching extra, `s3`, `gcs` or
+`azure`, e.g. for Amazon S3:
+
+```bash
+pip install "solantis-evals[s3] @ git+https://github.com/SolantisAIApp/solantis-evals.git"
+```
+
 ## Test cases
 
 A test case is one folder. It holds the table the system gets, the ground
