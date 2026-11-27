@@ -14,7 +14,7 @@ LABEL_COLUMNS = [
 ]
 
 
-def count_labels(
+def count_cells(
     labeled_lf: pl.LazyFrame, input_lf: pl.LazyFrame, id_columns: list[str]
 ) -> pl.DataFrame:
     """Count each column's labels and its non-null input cells.
@@ -161,3 +161,56 @@ def compute_scores(
 
     # a new table with the counts, the scores and passed
     return scores_df.with_columns(passed.alias('passed'))
+
+
+def score_run(
+    labeled_lf: pl.LazyFrame,
+    input_lf: pl.LazyFrame,
+    id_columns: list[str],
+    thresholds: ThresholdsConfig,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Score one run, for the whole table and per column.
+
+    The scores of the whole table are computed from the counts summed over
+    all columns, not averaged from the per-column scores, so each cell
+    weighs the same.
+
+    Args:
+        labeled_lf: One row per labeled cell, with its column and its label.
+        input_lf: The test case's input.
+        id_columns: The columns that together identify a row, which are not
+            scored.
+        thresholds: The threshold of each score; None is not checked.
+
+    Returns:
+        Two tables. The first holds the scores of the whole table, in one
+        row:
+
+            correct  incorrect  missed  fabricated  correctly_unfilled
+            1929     0          0       0           148
+
+            changed  input_not_null  accuracy  recall  fabrication
+            0        33203           1.0       1.0     0.0
+
+            non_destructiveness  passed
+            1.0                  true
+
+        The second holds the scores per column of the input, one row each:
+
+            column    correct  incorrect  ...  non_destructiveness  passed
+            industry  472      0          ...  1.0                  true
+            country   499      0          ...  1.0                  true
+    """
+    # count per column of the input how many of its cells are labeled
+    # correct, incorrect, missed, fabricated, correctly_unfilled and
+    # changed, and how many of its cells are not null in the input
+    column_counts_df = count_cells(labeled_lf, input_lf, id_columns)
+    # sum each of these counts over all columns, giving one row of counts
+    # for the whole table
+    total_counts_df = column_counts_df.select(pl.exclude('column').sum())
+    # compute accuracy, recall, fabrication, non_destructiveness and passed
+    # from the counts of the whole table and from the counts of each column
+    return (
+        compute_scores(total_counts_df, thresholds),
+        compute_scores(column_counts_df, thresholds),
+    )
