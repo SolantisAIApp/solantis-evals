@@ -5,9 +5,9 @@ ground truth.
 
 It runs a system on a set of test cases, compares what the system filled with
 what is true, cell by cell, and measures how long each run took. Every score
-has a target, and every target is configurable. It works for any system that
-takes a table with gaps and returns the same table with some of them filled,
-whether an AI agent, a rule-based pipeline or a statistical imputer.
+has a threshold, and every threshold is configurable. It works for any system
+that takes a table with gaps and returns the same table with some of them
+filled, whether an AI agent, a rule-based pipeline or a statistical imputer.
 
 ## Installation
 
@@ -124,7 +124,7 @@ spaces. Text is case-sensitive.
 
 The quality scores are reported for the whole table and for each column.
 
-| Score | Formula | Question it answers | Default target |
+| Score | Formula | Question it answers | Default threshold |
 | --- | --- | --- | --- |
 | Accuracy | Correct fills / all fills | Can the filled values be trusted? | At least 85% |
 | Recall | Correct fills / cells that can be filled | How much of what could be filled was filled? | At least 70% |
@@ -132,22 +132,22 @@ The quality scores are reported for the whole table and for each column.
 | Non-destructiveness | Originals kept / all original cells | Did the system leave the given data alone? | 100% |
 | Time | Seconds from handing the input to the system until its output is returned | Does a run finish in a time users accept? | At most 240 seconds |
 
-"All fills" are the correct, wrong and made-up fills together. A run meets
-its targets when every score meets its target.
+"All fills" are the correct, wrong and made-up fills together. A run passes
+when every score meets its threshold.
 
 ## Scores across runs
 
 A system built on AI models rarely returns the same output twice, so a single
-run can meet its targets by chance. Each test case is therefore run several
-times, 3 by default.
+run can pass by chance. Each test case is therefore run several times, 3 by
+default.
 
-| Score | Formula | Question it answers | Default target |
+| Score | Formula | Question it answers | Default threshold |
 | --- | --- | --- | --- |
-| Run pass rate | Runs that meet every target / runs of the test case | Does the system meet its targets reliably, or by chance? | At least 90% |
+| Run pass rate | Runs that pass / runs of the test case | Does the system pass reliably, or by chance? | At least 90% |
 | Generalization rate | Test cases that pass / test cases | Does the system work across different test cases? | 100% |
 
-A test case passes when its run pass rate meets the target. When its runs
-disagree, some meeting every target and some not, raise the number of runs,
+A test case passes when its run pass rate meets the threshold. When its runs
+disagree, some passing and some not, raise the number of runs,
 e.g. to 10, and rerun only those test cases. The generalization rate only
 shows that a system generalizes when the test cases differ from each other,
 e.g. in their kind of data, their size and how their gaps can be filled.
@@ -156,13 +156,13 @@ e.g. in their kind of data, their size and how their gaps can be filled.
 
 Every setting has a default, listed and explained in
 [`default_config.yaml`](src/solantis_evals/default_config.yaml): what counts
-as missing, the targets, the number of runs, the pass rates, the test cases,
-the results folder and the system version. The default targets are the ones
-Solantis uses. To change settings, write a YAML file with only the settings
-you change; everything else keeps its default:
+as missing, the thresholds, the number of runs, the pass rates, the test
+cases, the results folder and the system version. The default thresholds are
+the ones Solantis uses. To change settings, write a YAML file with only the
+settings you change; everything else keeps its default:
 
 ```yaml
-targets:
+thresholds:
   min_recall: 0.8
   max_time_seconds: 600
 runs_per_test_case: 10

@@ -15,13 +15,13 @@ missing:
   # Compare after removing spaces around the text, so '   ' counts as ''.
   strip_spaces: true
 
-# The targets every run must meet.
+# The thresholds every run must meet.
 #
-# A run meets its targets when each score is at or above its minimum, or at or
-# below its maximum, depending on the target. Shares are written as numbers
-# from 0 to 1, e.g. 0.85 for 85%. Set any target to null to not check it.
-# These defaults are the targets of Solantis; set your own for your system.
-targets:
+# A run passes when each score is at or above its minimum, or at or below its
+# maximum, depending on the threshold. Shares are written as numbers from 0
+# to 1, e.g. 0.85 for 85%. Set any threshold to null to not check it. These
+# defaults are the thresholds of Solantis; set your own for your system.
+thresholds:
   # At least this share of the filled cells is correct.
   min_accuracy: 0.85
   # At least this share of the cells that can be filled is filled correctly.
@@ -38,16 +38,16 @@ targets:
 # How often each test case is run.
 #
 # A system built on AI models rarely returns the same output twice, so a
-# single run can meet every target by chance. Running each test case several
-# times shows whether the system meets its targets reliably. A test case's
-# pass rate is the share of its runs that meet every target. When the runs of
-# a test case disagree, some meeting every target and some not, raise this
-# number, e.g. to 10, and rerun only those test cases with test_cases below,
-# to measure their pass rate more precisely.
+# single run can pass by chance. Running each test case several times shows
+# whether the system passes reliably. A test case's pass rate is the share of
+# its runs that meet every threshold. When the runs of a test case disagree,
+# some passing and some not, raise this number, e.g. to 10, and rerun only
+# those test cases with test_cases below, to measure their pass rate more
+# precisely.
 runs_per_test_case: 3
 
 # A test case passes when its pass rate is at least this value. 0.9 means at
-# least 9 of 10 runs, or all 3 of 3 runs, meet every target.
+# least 9 of 10 runs, or all 3 of 3 runs, meet every threshold.
 min_run_pass_rate: 0.9
 
 # Generalization is the share of test cases that pass. It only shows that a

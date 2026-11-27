@@ -20,8 +20,8 @@ class MissingConfig(BaseModel):
     strip_spaces: bool
 
 
-class TargetsConfig(BaseModel):
-    """The targets every run must meet; None means not checked."""
+class ThresholdsConfig(BaseModel):
+    """The thresholds every run must meet; None means not checked."""
 
     model_config = ConfigDict(extra='forbid')
 
@@ -38,10 +38,10 @@ class EvalConfig(BaseModel):
     model_config = ConfigDict(extra='forbid', coerce_numbers_to_str=True)
 
     missing: MissingConfig
-    targets: TargetsConfig
+    thresholds: ThresholdsConfig
     runs_per_test_case: int = Field(ge=1)
     # a test case passes when at least this share of its runs meets every
-    # target, e.g. 0.9 means 9 of 10 runs
+    # threshold, e.g. 0.9 means 9 of 10 runs
     min_run_pass_rate: float = Field(ge=0, le=1)
     # the system generalizes when at least this share of the test cases pass
     min_generalization_rate: float = Field(ge=0, le=1)
@@ -59,7 +59,7 @@ def read_settings(text: str, source: str) -> dict[str, Any]:
         source: Where the text comes from, for error messages.
 
     Returns:
-        The settings, e.g. {'targets': {'min_recall': 0.5}}; an empty
+        The settings, e.g. {'thresholds': {'min_recall': 0.5}}; an empty
         dict for an empty file.
 
     Raises:
@@ -85,7 +85,7 @@ def merge_settings(
     """Lay a user's settings over the defaults.
 
     Groups of settings are merged setting by setting, so a user changes one
-    target without repeating the others. Any other value, a list included,
+    threshold without repeating the others. Any other value, a list included,
     replaces the default.
 
     Args:
@@ -112,8 +112,8 @@ def describe_errors(error: ValidationError, source: str) -> str:
         source: The user's config file, for the message.
 
     Returns:
-        The message, e.g. 'config.yaml: targets.min_accuracy: Input should be
-        less than or equal to 1'.
+        The message, e.g. 'config.yaml: thresholds.min_accuracy: Input should
+        be less than or equal to 1'.
     """
     lines = [
         f'{".".join(str(part) for part in item["loc"])}: {item["msg"]}'
