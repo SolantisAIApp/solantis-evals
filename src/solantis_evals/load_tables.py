@@ -63,46 +63,51 @@ def mark_missing(
     )
 
 
-def find_mismatches(
-    input_lf: pl.LazyFrame, truth_lf: pl.LazyFrame, id_columns: list[str]
+def validate_table(
+    input_lf: pl.LazyFrame, table_lf: pl.LazyFrame, id_columns: list[str]
 ) -> list[str]:
-    """Find what keeps a test case's ground truth from matching its input.
+    """Validate a table against a test case's input, before comparing cells.
+
+    Used for both tables compared with the input: the ground truth, when
+    the test case loads, and each output a system returns. Either must
+    hold the same columns, rows and ids as the input, or its cells can not
+    be lined up with the input's.
 
     Args:
-        input_lf: The input table.
-        truth_lf: The ground truth.
+        input_lf: The test case's input.
+        table_lf: The table validated, the ground truth or an output.
         id_columns: The columns that together identify a row; empty to match
             rows by their position.
 
     Returns:
-        The problems found, e.g. ['4990 rows, the input has 5040']; empty
-        when the tables match.
+        The errors found, e.g. ['4990 rows, the input has 5040']; empty
+        when the table is valid.
     """
-    problems = []
+    errors = []
     # the same column names, in any order
     input_columns = input_lf.collect_schema().names()
-    truth_columns = truth_lf.collect_schema().names()
-    if sorted(input_columns) != sorted(truth_columns):
-        problems.append(
-            f'columns {truth_columns} differ from the input {input_columns}'
+    table_columns = table_lf.collect_schema().names()
+    if sorted(input_columns) != sorted(table_columns):
+        errors.append(
+            f'columns {table_columns} differ from the input {input_columns}'
         )
     # the same number of rows
     input_rows = input_lf.select(pl.len()).collect().item()
-    truth_rows = truth_lf.select(pl.len()).collect().item()
-    if input_rows != truth_rows:
-        problems.append(f'{truth_rows} rows, the input has {input_rows}')
+    table_rows = table_lf.select(pl.len()).collect().item()
+    if input_rows != table_rows:
+        errors.append(f'{table_rows} rows, the input has {input_rows}')
     # the same id values, each as often, compared as text since the two
     # tables may type them apart
-    if id_columns and not problems:
+    if id_columns and not errors:
         input_ids = input_lf.select(pl.col(id_columns).cast(pl.String))
-        truth_ids = truth_lf.select(pl.col(id_columns).cast(pl.String))
+        table_ids = table_lf.select(pl.col(id_columns).cast(pl.String))
         if (
             not input_ids.sort(id_columns)
             .collect()
-            .equals(truth_ids.sort(id_columns).collect())
+            .equals(table_ids.sort(id_columns).collect())
         ):
-            problems.append(f'the {id_columns} values differ from the input')
-    return problems
+            errors.append(f'the {id_columns} values differ from the input')
+    return errors
 
 
 def load_tables(
@@ -123,10 +128,12 @@ def load_tables(
     """
     input_lf = mark_missing(read_table(test_case.input), missing_config)
     truth_lf = mark_missing(read_table(test_case.truth), missing_config)
-    problems = find_mismatches(input_lf, truth_lf, test_case.id_columns)
-    if problems:
+    # validate that the ground truth holds the same columns, rows and ids as
+    # the input
+    errors = validate_table(input_lf, truth_lf, test_case.id_columns)
+    if errors:
         raise ConfigError(
             f'{test_case.path}: the ground truth does not match the input: '
-            + '; '.join(problems)
+            + '; '.join(errors)
         )
     return input_lf, truth_lf.select(input_lf.collect_schema().names())

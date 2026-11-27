@@ -51,7 +51,7 @@ def align_tables(
             rows by their position.
 
     The three tables must hold the same ids, each as often, which
-    find_mismatches checks first. Sorted by their ids, the tables then hold
+    validate_table checks first. Sorted by their ids, the tables then hold
     the same rows in the same order, so they can sit side by side without
     a join. Identical duplicate rows keep their order, so the first copy
     lines up with the first copy. Without id_columns, the tables are
@@ -105,3 +105,86 @@ def align_tables(
     # concatenate the three tables horizontally, so the first row of each
     # table forms the first row of the result, the second the second, ...
     return pl.concat(aligned_lfs, how='horizontal', strict=True)
+
+
+def label_cells(
+    aligned_lf: pl.LazyFrame, id_columns: list[str]
+) -> pl.LazyFrame:
+    """Label every cell that was missing in the input or got changed.
+
+    A cell that is null in the input is classified by its ground truth and
+    output values:
+
+        truth     output               label
+        not null  equals the truth     correct
+        not null  differs from it      incorrect
+        not null  null                 missed
+        null      not null             fabricated
+        null      null                 correctly_unfilled
+
+    A cell that is not null in the input is labeled changed when its output
+    value differs from its input value or is null. Unchanged cells get no
+    row. Values are compared with values_match.
+
+    Args:
+        aligned_lf: One row per input row, holding the id columns,
+            row_number and, for each value column, its input, ground truth
+            and output values as {column}__input, {column}__truth and
+            {column}__output, e.g. city__input, city__truth, city__output.
+        id_columns: The columns that together identify a row.
+
+    Returns:
+        One row per labeled cell, e.g. for id_columns ['id']:
+
+            id  row_number  column  truth  output  label
+            a   0           city    Porto  Faro    incorrect
+    """
+    # the value columns, found by their __input copy in the aligned table
+    value_columns = [
+        name.removesuffix('__input')
+        for name in aligned_lf.collect_schema().names()
+        if name.endswith('__input')
+    ]
+    labeled_lfs = []
+    for name in value_columns:
+        input_value = pl.col(f'{name}__input')
+        truth_value = pl.col(f'{name}__truth')
+        output_value = pl.col(f'{name}__output')
+        was_missing = input_value.is_null()
+        can_be_filled = truth_value.is_not_null()
+        was_filled = output_value.is_not_null()
+
+        # conditions are checked top to bottom and the first true one sets
+        # the label, so incorrect only gets cells that were not correct;
+        # a cell matching no condition is unchanged and gets null
+        label = (
+            pl.when(was_missing & values_match(truth_value, output_value))
+            .then(pl.lit('correct'))
+            .when(was_missing & can_be_filled & was_filled)
+            .then(pl.lit('incorrect'))
+            .when(was_missing & can_be_filled)
+            .then(pl.lit('missed'))
+            .when(was_missing & was_filled)
+            .then(pl.lit('fabricated'))
+            .when(was_missing)
+            .then(pl.lit('correctly_unfilled'))
+            .when(~values_match(input_value, output_value))
+            .then(pl.lit('changed'))
+        )
+        # this column's cells as a table with the columns id, row_number,
+        # column, truth, output and label, keeping only the rows with
+        # labeled cells
+        labeled_lfs.append(
+            aligned_lf.select(
+                *id_columns,
+                'row_number',
+                pl.lit(name).alias('column'),
+                truth_value.cast(pl.String).alias('truth'),
+                output_value.cast(pl.String).alias('output'),
+                label.alias('label'),
+            ).filter(pl.col('label').is_not_null())
+        )
+    # concatenate the tables with per-column results vertically, they hold
+    # exactly the same columns. If more than one cell was labeled in an
+    # input row, that row is duplicated in this output, once per labeled cell
+    return pl.concat(labeled_lfs)
