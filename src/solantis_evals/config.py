@@ -6,11 +6,9 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from solantis_evals.errors import ConfigError
+
 DEFAULT_CONFIG_FILE = 'default_config.yaml'
-
-
-class ConfigError(ValueError):
-    """The configuration can not be used, e.g. a setting is out of range."""
 
 
 class MissingConfig(BaseModel):

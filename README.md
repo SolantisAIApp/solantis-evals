@@ -42,6 +42,7 @@ test_cases/medicines/
 ```yaml
 input: medicines.csv
 truth: medicines_truth.csv
+id_columns: [medicine_id]
 sources: [drug_register.parquet]          # optional
 accepted_answers: accepted_answers.json   # optional
 ```
@@ -50,14 +51,28 @@ accepted_answers: accepted_answers.json   # optional
 | --- | --- | --- |
 | `input` | yes | The table given to the system, with its missing cells |
 | `truth` | yes | The same table with every value that can be known filled in, and empty where a cell cannot be known and must stay empty |
+| `id_columns` | yes | The columns that together identify a row, see below |
 | `sources` | no | For systems that fill from other tables: the source tables given to the system with the input |
 | `accepted_answers` | no | Cells with several correct values, see below |
 
 Tables, the input, the ground truth, the sources and the system's output,
 are `.csv` or `.parquet` files. Paths in `test_case.yaml` are relative to the
 test case folder, or storage addresses starting with `s3://`, `gs://` or
-`az://`. Input, ground truth and output must have the same columns and the
-same rows in the same order, since rows are matched by their position.
+`az://`. Input, ground truth and output must have the same columns.
+
+### Id columns
+
+`id_columns` names the columns whose values together identify a row, e.g.
+`[order_id]` or `[account_id, snapshot_date]`. They must:
+
+- hold a value in every row of the input,
+- be the same in the input, the ground truth and the system's output of one
+  test case, and
+- identify each row once, except for rows that are identical in every column.
+
+If your table has no such columns, write `id_columns: []`. The input, the
+ground truth and the output of one test case must then have the same rows in
+the same order.
 
 ### Accepted answers
 

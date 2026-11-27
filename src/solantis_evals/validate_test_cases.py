@@ -8,14 +8,11 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from solantis_evals.config import describe_errors
+from solantis_evals.errors import ConfigError
 
 TEST_CASE_FILE = 'test_case.yaml'
 TABLE_ENDINGS = ('.csv', '.parquet')
 ACCEPTED_ANSWERS_ENDINGS = ('.json',)
-
-
-class TestCaseError(ValueError):
-    """A test case can not be used, e.g. a file it names is missing."""
 
 
 class TestCaseFile(BaseModel):
@@ -25,6 +22,7 @@ class TestCaseFile(BaseModel):
 
     input: str
     truth: str
+    id_columns: list[str]
     sources: list[str] = []
     accepted_answers: str | None = None
 
@@ -38,6 +36,8 @@ class TestCase:
             It identifies the test case, e.g. 's3://bucket/crm/v0'.
         input: The table given to the system.
         truth: The ground truth.
+        id_columns: The columns that together identify a row, e.g.
+            ['position_id']; empty to match rows by their position.
         sources: The source tables given to the system with the input.
         accepted_answers: The JSON file of cells with several correct
             values, or None.
@@ -46,6 +46,7 @@ class TestCase:
     path: str
     input: str
     truth: str
+    id_columns: list[str]
     sources: list[str]
     accepted_answers: str | None
 
@@ -89,18 +90,25 @@ def read_test_case_file(yaml_path: str) -> TestCaseFile:
         Its fields.
 
     Raises:
-        TestCaseError: The file is not valid YAML, a required field is
+        ConfigError: The file is not valid YAML, a required field is
             missing, a field is unknown, or a file has the wrong ending.
     """
     with fsspec.open(yaml_path, 'r') as file:
         text = file.read()
     try:
-        fields = TestCaseFile.model_validate(yaml.safe_load(text) or {})
+        settings = yaml.safe_load(text) or {}
+        if isinstance(settings, dict) and 'id_columns' not in settings:
+            raise ConfigError(
+                f'{yaml_path}: id_columns is missing. List the columns that '
+                'together identify a row, e.g. id_columns: [order_id], or '
+                'write id_columns: [] to match rows by their position'
+            )
+        fields = TestCaseFile.model_validate(settings)
     except yaml.YAMLError as error:
         message = f'{yaml_path} is not valid YAML: {error}'
-        raise TestCaseError(message) from error
+        raise ConfigError(message) from error
     except ValidationError as error:
-        raise TestCaseError(describe_errors(error, yaml_path)) from error
+        raise ConfigError(describe_errors(error, yaml_path)) from error
 
     wrong_endings = [
         name
@@ -111,7 +119,7 @@ def read_test_case_file(yaml_path: str) -> TestCaseFile:
     if answers and not answers.lower().endswith(ACCEPTED_ANSWERS_ENDINGS):
         wrong_endings.append(answers)
     if wrong_endings:
-        raise TestCaseError(
+        raise ConfigError(
             f'{yaml_path}: wrong file ending for {wrong_endings}; tables '
             'must be .csv or .parquet, accepted answers .json'
         )
@@ -129,14 +137,14 @@ def validate_test_case(path: str) -> TestCase:
         The test case.
 
     Raises:
-        TestCaseError: test_case.yaml is missing or invalid, or a file it
+        ConfigError: test_case.yaml is missing or invalid, or a file it
             names does not exist.
     """
     folder = path.rstrip('/')
     yaml_path = join_path(folder, TEST_CASE_FILE)
     # the folder holds a test_case.yaml
     if not file_exists(yaml_path):
-        raise TestCaseError(f'{folder}: no {TEST_CASE_FILE} found')
+        raise ConfigError(f'{folder}: no {TEST_CASE_FILE} found')
     # its fields: input and truth set, no unknown field, right file endings
     fields = read_test_case_file(yaml_path)
 
@@ -144,6 +152,7 @@ def validate_test_case(path: str) -> TestCase:
         path=folder,
         input=join_path(folder, fields.input),
         truth=join_path(folder, fields.truth),
+        id_columns=fields.id_columns,
         sources=[join_path(folder, name) for name in fields.sources],
         accepted_answers=(
             join_path(folder, fields.accepted_answers)
@@ -157,7 +166,7 @@ def validate_test_case(path: str) -> TestCase:
         named_files.append(test_case.accepted_answers)
     missing_files = [name for name in named_files if not file_exists(name)]
     if missing_files:
-        raise TestCaseError(f'{folder}: files not found: {missing_files}')
+        raise ConfigError(f'{folder}: files not found: {missing_files}')
     return test_case
 
 
@@ -175,6 +184,6 @@ def validate_test_cases(paths: list[str]) -> dict[str, str | None]:
         try:
             validate_test_case(path)
             errors[path] = None
-        except (TestCaseError, OSError) as error:
+        except (ConfigError, OSError) as error:
             errors[path] = str(error)
     return errors
