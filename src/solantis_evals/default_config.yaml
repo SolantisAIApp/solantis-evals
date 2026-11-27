@@ -1,0 +1,76 @@
+# Default configuration of solantis-evals.
+#
+# Every setting is listed here with its default value. To change settings,
+# write your own YAML file with only the settings you want to change and pass
+# it with --config. Every setting you leave out keeps its default.
+
+# What counts as a missing cell.
+#
+# The default is the definition Solantis uses: a cell is missing when it has
+# no value, or when its text is empty or holds only spaces. If your data marks
+# gaps with other text, add it to the values, e.g. ["", "N/A", "-"]. Values
+# are case-sensitive.
+missing:
+  values: [""] # empty string
+  # Compare after removing spaces around the text, so '   ' counts as ''.
+  strip_spaces: true
+
+# The targets every run must meet.
+#
+# A run meets its targets when each score is at or above its minimum, or at or
+# below its maximum, depending on the target. Shares are written as numbers
+# from 0 to 1, e.g. 0.85 for 85%. Set any target to null to not check it.
+# These defaults are the targets of Solantis; set your own for your system.
+targets:
+  # At least this share of the filled cells is correct.
+  min_accuracy: 0.85
+  # At least this share of the cells that can be filled is filled correctly.
+  min_recall: 0.70
+  # At most this share of the cells that must stay empty is filled anyway,
+  # i.e. with an invented value. Set 0 if no invented value is acceptable.
+  max_fabrication: 0.0
+  # At least this share of the cells that were not missing stays unchanged.
+  min_non_destructiveness: 1.0
+  # At most this time per run, in seconds, from handing the input to the
+  # system until its output is returned.
+  max_time_seconds: 240
+
+# How often each test case is run.
+#
+# A system built on AI models rarely returns the same output twice, so a
+# single run can meet every target by chance. Running each test case several
+# times shows whether the system meets its targets reliably. A test case's
+# pass rate is the share of its runs that meet every target. When the runs of
+# a test case disagree, some meeting every target and some not, raise this
+# number, e.g. to 10, and rerun only those test cases with test_cases below,
+# to measure their pass rate more precisely.
+runs_per_test_case: 3
+
+# A test case passes when its pass rate is at least this value. 0.9 means at
+# least 9 of 10 runs, or all 3 of 3 runs, meet every target.
+min_pass_rate: 0.9
+
+# Generalization is the share of test cases that pass. It only shows that a
+# system generalizes when the test cases differ from each other, e.g. in
+# their kind of data, their size and how their gaps can be filled. The system
+# generalizes when this share is at least the value below; 1.0 means every
+# test case must pass.
+min_generalization: 1.0
+
+# Which test cases to run. Each test case is a folder inside the test cases
+# folder passed with --test-cases, and its name is the folder's name. E.g.
+# with the folders test_cases/crm/ and test_cases/invoices/, the value [crm]
+# runs only crm. An empty list runs all test cases.
+test_cases: []
+
+# The folder the results are written to, relative to the folder the command
+# is run from. solantis-evals creates it if it does not exist. Each evaluation
+# gets its own folder inside it, named after the date, the time and the
+# system version, e.g. results/2026-11-27_0915_1.2.0/.
+results_dir: results
+
+# Your system's version, e.g. '1.2.0' or a git commit. It is written into the
+# name of each evaluation's results folder, into its evaluation.yaml and into
+# a system_version column of every results table, so results of different
+# versions can be compared. Leave it null if you do not track versions.
+system_version: null
