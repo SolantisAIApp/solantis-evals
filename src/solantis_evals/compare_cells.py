@@ -1,6 +1,9 @@
 """Compares a system's filled table with a test case's ground truth."""
 
+import fsspec
 import polars as pl
+
+from solantis_evals.errors import ConfigError
 
 # how far apart two numbers may be, relative to their size, and still match
 NUMBER_TOLERANCE = 1e-6
@@ -188,3 +191,95 @@ def label_cells(
     # exactly the same columns. If more than one cell was labeled in an
     # input row, that row is duplicated in this output, once per labeled cell
     return pl.concat(labeled_lfs)
+
+
+def read_accepted_answers(path: str) -> pl.LazyFrame:
+    """Read a test case's accepted answers, the cells with several values.
+
+    Args:
+        path: The accepted_answers.json's path or storage address. It holds
+            a list of cells, e.g. [{"row": 380, "column":
+            "headquarters_city", "values": ["Cleveland", "Mayfield
+            Heights"]}], where row is the cell's row number in the input,
+            from 0.
+
+    Returns:
+        One row per cell, e.g.
+
+            row_number  column             accepted_values
+            380         headquarters_city  ["Cleveland", "Mayfield Heights"]
+
+    Raises:
+        ConfigError: The file is not valid JSON, a value has the wrong
+            type, or an entry lacks row, column or values.
+    """
+    # validate that the file is JSON and each value has the expected type
+    try:
+        with fsspec.open(path, 'rb') as file:
+            accepted_df = pl.read_json(
+                file,
+                schema={
+                    'row': pl.UInt32,
+                    'column': pl.String,
+                    'values': pl.List(pl.String),
+                },
+            )
+    except pl.exceptions.PolarsError as error:
+        raise ConfigError(
+            f'{path} is not a valid accepted answers file: {error}'
+        ) from error
+    # validate that every entry holds row, column and values, since Polars
+    # reads a missing key as null
+    if accepted_df.null_count().sum_horizontal().item() > 0:
+        raise ConfigError(
+            f'{path}: every entry needs a row, a column and its values'
+        )
+    # name the columns like those of the labeled cells, so the two join
+    return accepted_df.rename(
+        {'row': 'row_number', 'values': 'accepted_values'}
+    ).lazy()
+
+
+def apply_accepted_answers(
+    labeled_lf: pl.LazyFrame, accepted_lf: pl.LazyFrame
+) -> pl.LazyFrame:
+    """Relabel incorrect cells whose output is an accepted answer as correct.
+
+    Some cells have several correct values, e.g. a company with two
+    headquarters. The ground truth holds one of them, the accepted answers
+    list all of them.
+
+    Args:
+        labeled_lf: One row per labeled cell, with the columns row_number,
+            column, output and label.
+        accepted_lf: One row per cell with several correct values, with the
+            columns row_number, column and accepted_values.
+
+    Returns:
+        labeled_lf with the same columns, where a cell labeled incorrect is
+        labeled correct when its output is one of its accepted values, e.g.
+
+            row_number  column             truth      output     label
+            380         headquarters_city  Cleveland  Mayfield   correct
+                                                      Heights
+    """
+    # TODO: also match accepted answers by the id columns, as an
+    # alternative to the input's row number
+    # add each labeled cell's accepted values, null for a cell without any
+    with_accepted_lf = labeled_lf.join(
+        accepted_lf, on=['row_number', 'column'], how='left'
+    )
+    # the output, without surrounding spaces, is one of its accepted values
+    is_accepted = (
+        pl.col('accepted_values')
+        .list.contains(pl.col('output').str.strip_chars())
+        .fill_null(False)
+    )
+    # relabel these cells from incorrect to correct, then drop the accepted
+    # values so the table keeps the columns of labeled_lf
+    return with_accepted_lf.with_columns(
+        pl.when((pl.col('label') == 'incorrect') & is_accepted)
+        .then(pl.lit('correct'))
+        .otherwise(pl.col('label'))
+        .alias('label')
+    ).drop('accepted_values')
