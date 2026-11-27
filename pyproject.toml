@@ -6,7 +6,18 @@ authors = [{name = 'alexahepburn'}]
 readme = 'README.md'
 license = 'Apache-2.0'
 requires-python = '>=3.11,<3.14'
-dependencies = ['polars>=1.44.2,<2.0.0', 'pydantic>=2.11,<3.0', 'pyyaml>=6.0,<7.0']
+dependencies = [
+    'fsspec>=2025.1',
+    'polars>=1.44.2,<2.0.0',
+    'pydantic>=2.11,<3.0',
+    'pyyaml>=6.0,<7.0',
+]
+
+# drivers for test cases in cloud storage, e.g. pip install solantis-evals[s3]
+[project.optional-dependencies]
+s3 = ['s3fs>=2025.1']
+gcs = ['gcsfs>=2025.1']
+azure = ['adlfs>=2024.12']
 
 [project.scripts]
 solantis-evals = 'solantis_evals.cli:main'
@@ -19,6 +30,7 @@ ruff = "^0.12.8"
 mypy = "^1.17.1"
 types-pyyaml = "^6.0"
 pytest = "^9.2.0"
+ipykernel = "^7.4.0"
 
 [build-system]
 requires = ['poetry-core>=2.0.0,<3.0.0']
