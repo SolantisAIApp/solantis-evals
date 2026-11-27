@@ -5,8 +5,8 @@ from dataclasses import dataclass
 import polars as pl
 
 from solantis_evals.compare_cells import (
-    align_tables,
     apply_accepted_answers,
+    combine_tables,
     label_cells,
     read_accepted_answers,
 )
@@ -58,7 +58,7 @@ class RunResult:
         return self.run_df is not None and bool(self.run_df['passed'].item())
 
 
-def evaluate_output(
+def evaluate(
     test_case_path: str, output_path: str, config: EvalConfig
 ) -> RunResult:
     """Score one output of a system against a test case's ground truth.
@@ -104,11 +104,11 @@ def evaluate_output(
     # ============================================================
     # one row per input row, with each column's input, ground truth and
     # output values side by side
-    aligned_lf = align_tables(
+    combined_lf = combine_tables(
         input_lf, truth_lf, output_lf, test_case.id_columns
     )
     # one row per labeled cell, with its truth, output and label
-    labeled_lf = label_cells(aligned_lf, test_case.id_columns)
+    labeled_lf = label_cells(combined_lf, test_case.id_columns)
     # only for a test case with accepted answers, relabel incorrect cells
     # whose output is one of their accepted values as correct
     if test_case.accepted_answers:

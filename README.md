@@ -154,6 +154,81 @@ e.g. to 10, and rerun only those test cases. The generalization rate only
 shows that a system generalizes when the test cases differ from each other,
 e.g. in their kind of data, their size and how their gaps can be filled.
 
+## Connecting your system
+
+solantis-evals invokes the system under test through an adapter function,
+referenced by the `adapter` field of the configuration (see below). The
+adapter is the integration boundary: solantis-evals depends only on its
+signature, not on the system behind it.
+The adapter may have any name; it takes the arguments below and returns a
+`SystemOutput`.
+
+```python
+# my_system.py
+from solantis_evals import SystemOutput
+
+
+def fill_table(
+    input_path: str, source_paths: list[str], output_dir: str
+) -> SystemOutput:
+    # run your system on the input table and its sources, and write the
+    # filled table into output_dir
+    ...
+    return SystemOutput(output_path=f'{output_dir}/filled.csv')
+```
+
+| Argument | What it is |
+| --- | --- |
+| `input_path` | The test case's input table, the table with the gaps |
+| `source_paths` | The test case's source tables, which the system may use to fill the gaps |
+| `output_dir` | An empty folder for this run, to write the filled table into |
+
+The function returns a `SystemOutput`:
+
+| Field | What it is |
+| --- | --- |
+| `output_path` | The filled table, `.csv` or `.parquet`. Required. |
+| `metadata` | Any other values your system wants recorded with the run, as text or numbers. Optional. |
+
+The `adapter` field is required and holds an object reference,
+`module:function`:
+
+```yaml
+adapter: my_system:fill_table
+```
+
+- `module` is the module's import path, with dots for packages, e.g.
+  `my_package.adapters`. It must be importable from the folder the command
+  runs in, or installed.
+- `function` is the name of a function defined at the top level of that
+  module.
+
+The reference is checked when the configuration loads, and the import
+before the first run, so a wrong reference stops the evaluation before
+any run.
+
+solantis-evals calls it once per run, measures how long each call takes and
+scores the returned table. A function that raises an exception fails that
+run, with the exception's message as its error, and the evaluation goes on.
+
+### Metadata
+
+`metadata` holds values solantis-evals does not evaluate, such as your
+system's own id for the run or what the run cost. solantis-evals writes each
+key as its own column into the run's results, unchanged, next to the
+scores, so you can link each result back to your system's records:
+
+```python
+return SystemOutput(
+    output_path=f'{output_dir}/filled.csv',
+    metadata={'run_id': 'a41c9e07', 'cost_usd': 1.42},
+)
+```
+
+| test_case | run | seconds | accuracy | recall | ... | passed | run_id | cost_usd |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| test_cases/medicines | 1 | 212 | 0.97 | 0.91 | ... | true | a41c9e07 | 1.42 |
+
 ## Configuration
 
 Every setting has a default, listed and explained in

@@ -38,7 +38,7 @@ def values_match(truth: pl.Expr, filled: pl.Expr) -> pl.Expr:
     return texts_match | numbers_match
 
 
-def align_tables(
+def combine_tables(
     input_lf: pl.LazyFrame,
     truth_lf: pl.LazyFrame,
     output_lf: pl.LazyFrame,
@@ -79,7 +79,7 @@ def align_tables(
     # the input's row positions, which accepted_answers.json refers to
     input_lf = input_lf.with_row_index('row_number')
 
-    aligned_lfs = []
+    combined_lfs = []
     for table_name, table_lf in (
         ('input', input_lf),
         ('truth', truth_lf),
@@ -103,15 +103,15 @@ def align_tables(
             pl.col(name).alias(f'{name}__{table_name}')
             for name in value_columns
         ]
-        aligned_lfs.append(table_lf.select(*key_columns, *suffixed_columns))
+        combined_lfs.append(table_lf.select(*key_columns, *suffixed_columns))
 
     # concatenate the three tables horizontally, so the first row of each
     # table forms the first row of the result, the second the second, ...
-    return pl.concat(aligned_lfs, how='horizontal', strict=True)
+    return pl.concat(combined_lfs, how='horizontal', strict=True)
 
 
 def label_cells(
-    aligned_lf: pl.LazyFrame, id_columns: list[str]
+    combined_lf: pl.LazyFrame, id_columns: list[str]
 ) -> pl.LazyFrame:
     """Label every cell that was missing in the input or got changed.
 
@@ -130,7 +130,7 @@ def label_cells(
     row. Values are compared with values_match.
 
     Args:
-        aligned_lf: One row per input row, holding the id columns,
+        combined_lf: One row per input row, holding the id columns,
             row_number and, for each value column, its input, ground truth
             and output values as {column}__input, {column}__truth and
             {column}__output, e.g. city__input, city__truth, city__output.
@@ -142,10 +142,10 @@ def label_cells(
             id  row_number  column  truth  output  label
             a   0           city    Porto  Faro    incorrect
     """
-    # the value columns, found by their __input copy in the aligned table
+    # the value columns, found by their __input copy in the combined table
     value_columns = [
         name.removesuffix('__input')
-        for name in aligned_lf.collect_schema().names()
+        for name in combined_lf.collect_schema().names()
         if name.endswith('__input')
     ]
     labeled_lfs = []
@@ -178,7 +178,7 @@ def label_cells(
         # column, truth, output and label, keeping only the rows with
         # labeled cells
         labeled_lfs.append(
-            aligned_lf.select(
+            combined_lf.select(
                 *id_columns,
                 'row_number',
                 pl.lit(name).alias('column'),
