@@ -1,14 +1,25 @@
 """Reads the configuration: the defaults, with a user's settings on top."""
 
+import re
 from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+)
 
 from solantis_evals.errors import ConfigError
 
 DEFAULT_CONFIG_FILE = 'default_config.yaml'
+# an object reference, a module's import path and a function name joined by
+# a colon, e.g. my_package.adapters:fill_table. Each name starts with a
+# letter or underscore, and the import path may hold dots
+OBJECT_REFERENCE = re.compile(r'^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$')
 
 
 class MissingConfig(BaseModel):
@@ -47,8 +58,32 @@ class EvalConfig(BaseModel):
     min_generalization_rate: float = Field(ge=0, le=1)
     # one path per test case, to its folder; see the README's Test cases
     test_cases: list[str]
+    # the adapter function that runs the system under test, as an object
+    # reference, e.g. my_system:fill_table
+    adapter: str
     results_dir: Path
     system_version: str | None
+
+    @field_validator('adapter')
+    @classmethod
+    def check_object_reference(cls, value: str) -> str:
+        """Check that the adapter is written as module:function.
+
+        Args:
+            value: The adapter as written in the config.
+
+        Returns:
+            The adapter, unchanged.
+
+        Raises:
+            ValueError: The adapter is not an object reference.
+        """
+        if not OBJECT_REFERENCE.match(value):
+            raise ValueError(
+                'must be module:function, e.g. my_system:fill_table, '
+                f'not {value!r}'
+            )
+        return value
 
 
 def read_settings(text: str, source: str) -> dict[str, Any]:
@@ -148,6 +183,12 @@ def load_config(path: str | Path | None = None) -> EvalConfig:
         except OSError as error:
             raise ConfigError(f'can not read {path}: {error}') from error
         settings = merge_settings(settings, read_settings(user_text, source))
+    # the adapter has no default, every config must name one
+    if settings.get('adapter') is None:
+        raise ConfigError(
+            f'{source}: adapter is missing. Point it to your adapter '
+            'function as module:function, e.g. adapter: my_system:fill_table'
+        )
     try:
         return EvalConfig.model_validate(settings)
     except ValidationError as error:
