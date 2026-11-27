@@ -133,7 +133,9 @@ The quality scores are reported for the whole table and for each column.
 | Time | Seconds from handing the input to the system until its output is returned | Does a run finish in a time users accept? | At most 240 seconds |
 
 "All fills" are the correct, wrong and made-up fills together. A run passes
-when every score meets its threshold.
+when every column meets every threshold. The scores of the whole table are
+reported too, but do not decide whether a run passes, since they can hide a
+column that was not filled at all.
 
 ## Scores across runs
 

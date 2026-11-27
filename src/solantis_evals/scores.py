@@ -175,6 +175,12 @@ def score_run(
     all columns, not averaged from the per-column scores, so each cell
     weighs the same.
 
+    The run passes only when every column passes. A whole-table score can
+    hide a column that was not filled at all, e.g. a column with 4% of the
+    fillable cells, all missed, still leaves a recall of 0.96. The
+    whole-table scores are reported, but do not decide whether the run
+    passes.
+
     Args:
         labeled_lf: One row per labeled cell, with its column and its label.
         input_lf: The test case's input.
@@ -209,8 +215,11 @@ def score_run(
     # for the whole table
     total_counts_df = column_counts_df.select(pl.exclude('column').sum())
     # compute accuracy, recall, fabrication, non_destructiveness and passed
-    # from the counts of the whole table and from the counts of each column
-    return (
-        compute_scores(total_counts_df, thresholds),
-        compute_scores(column_counts_df, thresholds),
+    # from the counts of each column
+    columns_df = compute_scores(column_counts_df, thresholds)
+    # compute the same scores from the counts of the whole table, with
+    # passed true only when passed is true for every column
+    run_df = compute_scores(total_counts_df, thresholds).with_columns(
+        pl.lit(columns_df['passed'].all()).alias('passed')
     )
+    return run_df, columns_df
