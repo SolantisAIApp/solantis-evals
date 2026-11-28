@@ -256,7 +256,11 @@ def list_failed_scores(
             ('fabrication', 'max', thresholds.max_fabrication),
             ('non_destructiveness', 'min', thresholds.min_non_destructiveness),
         ],
-        schema={'check': pl.String, 'bound': pl.String, 'threshold': pl.Float64},
+        schema={
+            'check': pl.String,
+            'bound': pl.String,
+            'threshold': pl.Float64,
+        },
         orient='row',
     ).drop_nulls('threshold')
     # a score breaks a minimum when below it, a maximum when above it
@@ -420,6 +424,32 @@ def print_verdict(result: EvalResult, min_generalization_rate: float) -> None:
     print_table(verdict_log_df)
 
 
+def print_table(log_df: pl.DataFrame) -> None:
+    """Print a table to the terminal as a Markdown table.
+
+    Markdown tables are plain ASCII, so they show in every terminal, and as
+    a table when pasted e.g. into GitHub.
+
+    Args:
+        log_df: The table, its column names as the titles.
+
+    Returns:
+        Nothing; prints the table after a blank line, without column types
+        or row count, numbers with three decimals.
+    """
+    with pl.Config(
+        tbl_formatting='ASCII_MARKDOWN',
+        tbl_hide_dataframe_shape=True,
+        tbl_hide_column_data_types=True,
+        tbl_hide_dtype_separator=True,
+        tbl_cell_alignment='LEFT',
+        float_precision=3,
+        tbl_width_chars=200,
+        fmt_str_lengths=80,
+    ):
+        print(f'\n{log_df}')
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the solantis-evals command.
 
@@ -516,29 +546,3 @@ def main(argv: list[str] | None = None) -> int:
     print_failed_checks(result, config.thresholds)
     print_verdict(result, config.min_generalization_rate)
     return 0 if result.passed else 1
-
-
-def print_table(log_df: pl.DataFrame) -> None:
-    """Print a table to the terminal as a Markdown table.
-
-    Markdown tables are plain ASCII, so they show in every terminal, and as
-    a table when pasted e.g. into GitHub.
-
-    Args:
-        log_df: The table, its column names as the titles.
-
-    Returns:
-        Nothing; prints the table after a blank line, without column types
-        or row count, numbers with three decimals.
-    """
-    with pl.Config(
-        tbl_formatting='ASCII_MARKDOWN',
-        tbl_hide_dataframe_shape=True,
-        tbl_hide_column_data_types=True,
-        tbl_hide_dtype_separator=True,
-        tbl_cell_alignment='LEFT',
-        float_precision=3,
-        tbl_width_chars=200,
-        fmt_str_lengths=80,
-    ):
-        print(f'\n{log_df}')

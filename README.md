@@ -75,6 +75,8 @@ sources: [drug_register.parquet]          # optional
 accepted_answers: accepted_answers.json   # optional
 ```
 
+The fields of `test_case.yaml`:
+
 | Field | Required | What it is |
 | --- | --- | --- |
 | `input` | yes | The table given to the system, with its missing cells |
@@ -116,6 +118,8 @@ entry per cell:
 ]
 ```
 
+The fields of each entry in `accepted_answers.json`:
+
 | Field | What it is |
 | --- | --- |
 | `row` | The row's position in the table, counting from 0 |
@@ -135,41 +139,41 @@ add it in the configuration.
 
 Every cell falls into exactly one group.
 
-| Cell in the input | Ground truth | Output | Group |
+| Cell in the input | Ground truth | Output | Label |
 | --- | --- | --- | --- |
-| Missing | Has a value | A correct value | Correct fill |
-| Missing | Has a value | Another value | Wrong fill |
-| Missing | Has a value | Empty | Missed |
-| Missing | Empty | Has a value | Made-up fill |
-| Missing | Empty | Empty | Rightly left empty |
-| Has a value | | The same value | Original kept |
-| Has a value | | Changed or emptied | Original changed |
+| Missing | Has a value | A correct value | `correct` |
+| Missing | Has a value | Another value | `incorrect` |
+| Missing | Has a value | Empty | `missed` |
+| Missing | Empty | Has a value | `fabricated` |
+| Missing | Empty | Empty | `correctly_unfilled` |
+| Has a value | | The same value | no label, kept |
+| Has a value | | Changed or emptied | `changed` |
 
-Values are compared as numbers, as dates, or as text without surrounding
-spaces. Text is case-sensitive.
+Two values match when their text is the same without surrounding spaces, or
+when both are numbers that are equal up to one millionth. Text is
+case-sensitive.
 
 ## Scores of one run
 
-The quality scores are reported for the whole table and for each column.
+The scores of one run, reported for the whole table and for each column,
+with their default thresholds:
 
 | Score | Formula | Question it answers | Default threshold |
 | --- | --- | --- | --- |
-| Accuracy | Correct fills / all fills | Can the filled values be trusted? | At least 85% |
-| Recall | Correct fills / cells that can be filled | How much of what could be filled was filled? | At least 70% |
-| Fabrication | Made-up fills / cells that must stay empty | Did the system invent values that do not exist? | 0% |
-| Non-destructiveness | Originals kept / all original cells | Did the system leave the given data alone? | 100% |
+| Accuracy | `correct` / (`correct` + `incorrect` + `fabricated`) | Can the filled values be trusted? | At least 85% |
+| Recall | `correct` / (`correct` + `incorrect` + `missed`) | How much of what could be filled was filled? | At least 70% |
+| Fabrication | `fabricated` / (`fabricated` + `correctly_unfilled`) | Did the system invent values that do not exist? | 0% |
+| Non-destructiveness | 1 − `changed` / cells with a value in the input | Did the system leave the given data alone? | 100% |
 | Time | Seconds from handing the input to the system until its output is returned | Does a run finish in a time users accept? | At most 240 seconds |
 
-"All fills" are the correct, wrong and made-up fills together. A run passes
-when every column meets every threshold. The scores of the whole table are
-reported too, but do not decide whether a run passes, since they can hide a
-column that was not filled at all.
+A run passes when every column meets every threshold and the run's time stays within
+`max_time_seconds`.
 
 ## Scores across runs
 
 A system built on AI models rarely returns the same output twice, so a single
 run can pass by chance. Each test case is therefore run several times, 3 by
-default.
+default. The scores across runs, with their default thresholds:
 
 | Score | Formula | Question it answers | Default threshold |
 | --- | --- | --- | --- |
@@ -205,6 +209,8 @@ def fill_table(
     return SystemOutput(output_path=f'{output_dir}/filled.csv')
 ```
 
+The adapter's arguments:
+
 | Argument | What it is |
 | --- | --- |
 | `input_path` | The test case's input table, the table with the gaps |
@@ -214,7 +220,7 @@ def fill_table(
 `input_path` and `source_paths` are local paths for a local test case and
 storage addresses such as `s3://…` for a test case in storage.
 
-The function returns a `SystemOutput`:
+The fields of the `SystemOutput` it returns:
 
 | Field | What it is |
 | --- | --- |
@@ -245,9 +251,9 @@ run, with the exception's message as its error, and the evaluation goes on.
 ### Metadata
 
 `metadata` holds values solantis-evals does not evaluate, such as your
-system's own id for the run or what the run cost. solantis-evals writes each
-key as its own column into the run's results, unchanged, next to the
-scores, so you can link each result back to your system's records:
+system's own id for the run or what the run cost. Each key becomes a column
+of the run's `run.parquet`, next to its scores, named with the prefix
+`adapter_metadata_`, e.g. `adapter_metadata_cost_usd`:
 
 ```python
 return SystemOutput(
@@ -256,7 +262,9 @@ return SystemOutput(
 )
 ```
 
-| test_case | run | seconds | accuracy | recall | ... | passed | run_id | cost_usd |
+The run's `run.parquet`:
+
+| test_case | run_number | adapter_seconds | accuracy | recall | ... | passed | adapter_metadata_run_id | adapter_metadata_cost_usd |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | test_cases/medicines | 1 | 212 | 0.97 | 0.91 | ... | true | a41c9e07 | 1.42 |
 
@@ -292,6 +300,48 @@ The settings that control how runs execute and where results go:
 | `max_parallel_runs` | `2` | The maximum number of runs executed concurrently. Raise it as far as your system's rate limits and costs allow; `1` runs them sequentially. |
 | `results_dir` | `results` | Where results are written: a local folder, relative to the working directory, or a storage address, see Storage access |
 | `save_outputs` | `true` | `true` saves each scored output table as `output.parquet` in its run's results folder. `false` saves only `output_path`, the address the adapter returned. |
+
+## Usage
+
+```bash
+solantis-evals evaluate                       # reads solantis-evals.yaml
+solantis-evals evaluate --config evals.yaml   # reads another file
+```
+
+The config, the adapter and every test case are validated before the first
+run. The command then shows each run as it starts and finishes, and ends
+with a summary, e.g.:
+
+```text
+| Test case  | Runs passed | Accuracy | Recall | Fabrication | Non-destructiveness | Time | Status    |
+|------------|-------------|----------|--------|-------------|---------------------|------|-----------|
+| cases/bad  | 0 of 2      | null     | 0.000  | null        | 1.000               | 1s   | ❌ FAILED |
+| cases/good | 2 of 2      | 1.000    | 1.000  | null        | 1.000               | 1s   | ✅ PASSED |
+```
+
+The command's exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The evaluation passed |
+| 1 | The evaluation failed |
+| 2 | The config, the adapter or a test case can not be used; nothing ran |
+
+### Results
+
+Each evaluation writes a folder into `results_dir`, named after its start
+time and `system_version`:
+
+```text
+results/2026-11-28_0945_1.2.0/
+    evaluation.yaml                 the config used and the result
+    test_cases.parquet              one row per test case
+    runs/test_cases/medicines/run_1/
+        run.parquet                 the run's scores, time, errors and metadata
+        columns.parquet             the scores per column
+        failed_cells.parquet        each cell labeled incorrect, missed, fabricated or changed
+        output.parquet              the scored output table, unless save_outputs is false
+```
 
 ## Status
 
