@@ -16,7 +16,7 @@ from solantis_evals.compare_cells import (
     label_cells,
     read_accepted_answers,
 )
-from solantis_evals.config import EvalConfig
+from solantis_evals.config import EvalConfig, find_changed_settings
 from solantis_evals.errors import ConfigError
 from solantis_evals.load_tables import (
     load_tables,
@@ -24,10 +24,18 @@ from solantis_evals.load_tables import (
     read_table,
     validate_table,
 )
-from solantis_evals.results import write_evaluation_summary, write_run_results
+from solantis_evals.results import (
+    RUN_RESULTS_FILENAME,
+    TEST_CASE_RESULTS_FILENAME,
+    read_evaluation_summary,
+    read_run_results,
+    write_evaluation_summary,
+    write_run_results,
+)
 from solantis_evals.scores import score_run
 from solantis_evals.validate_test_cases import (
     TestCase,
+    file_exists,
     join_path,
     validate_test_case,
 )
@@ -366,6 +374,7 @@ class EvalResult:
 
 def evaluate(
     config: EvalConfig,
+    resume_dir: str | None = None,
     on_run_started: Callable[[str, int], None] | None = None,
     on_run_finished: Callable[[pl.DataFrame, int, int], None] | None = None,
 ) -> EvalResult:
@@ -376,6 +385,9 @@ def evaluate(
 
     Args:
         config: The configuration.
+        resume_dir: Only set to resume an interrupted evaluation: its
+            folder, e.g. 'results/2026-11-28_1400_0.4.0'. None, the
+            default, starts a new evaluation.
         on_run_started: An optional callback passed by the caller, called
             when each test case run starts with the test case's path and
             the run's number.
@@ -412,23 +424,46 @@ def evaluate(
     # ============================================================
     #  START EVALUATION
     # ============================================================
-    started_at = datetime.now(UTC)
-    # e.g. '2026-11-28_0945_0.4.0', or '2026-11-28_0945_unversioned'
-    system_version = config.system_version or 'unversioned'
-    evaluation_id = f'{started_at:%Y-%m-%d_%H%M}_{system_version}'
-    evaluation_dir = join_path(config.results_dir, evaluation_id)
-    # write evaluation.yaml with the config now, so a crashed evaluation
-    # still records the config its runs used
-    summary: dict[str, Any] = {
-        'evaluation_id': evaluation_id,
-        'harness_version': version('solantis-evals'),
-        'system_version': config.system_version,
-        'started_at': started_at.isoformat(),
-        'finished_at': None,
-        'config': config.model_dump(mode='json'),
-        'result': None,
-    }
-    write_evaluation_summary(evaluation_dir, summary)
+    if resume_dir is None:
+        started_at = datetime.now(UTC)
+        # e.g. '2026-11-28_0945_0.4.0', or '2026-11-28_0945_unversioned'
+        system_version = config.system_version or 'unversioned'
+        evaluation_id = f'{started_at:%Y-%m-%d_%H%M}_{system_version}'
+        evaluation_dir = join_path(config.results_dir, evaluation_id)
+        # write evaluation.yaml with the config now, so a crashed evaluation
+        # still records the config its runs used
+        summary: dict[str, Any] = {
+            'evaluation_id': evaluation_id,
+            'harness_version': version('solantis-evals'),
+            'system_version': config.system_version,
+            'started_at': started_at.isoformat(),
+            'finished_at': None,
+            'config': config.model_dump(mode='json'),
+            'result': None,
+        }
+        write_evaluation_summary(evaluation_dir, summary)
+    else:
+        # continue the evaluation in resume_dir, only if it was started
+        # with the same config and the same harness version, so its saved
+        # and its new runs are scored the same way
+        summary = read_evaluation_summary(resume_dir)
+        # the settings that differ between the saved config and the current
+        # one; empty when none differs
+        differences = find_changed_settings(summary['config'], config)
+        if summary['harness_version'] != version('solantis-evals'):
+            differences.append(
+                f'harness_version: {summary["harness_version"]} in the '
+                f'evaluation, {version("solantis-evals")} now'
+            )
+        if differences:
+            raise ConfigError(
+                f'can not resume {resume_dir}: ' + '; '.join(differences)
+            )
+        # keep the saved evaluation's id and folder, so the remaining runs
+        # are saved next to the saved ones and its evaluation.yaml is
+        # completed at the end
+        evaluation_id = summary['evaluation_id']
+        evaluation_dir = resume_dir
 
     # ============================================================
     #  RUN TEST CASES
@@ -455,6 +490,32 @@ def evaluate(
             )
     run_result_dfs = []
     column_result_dfs = []
+    # the number of runs of the evaluation, saved ones included
+    total_runs = len(test_case_runs)
+    # only when resuming: a test case run with a run.parquet in its folder
+    # is saved, so its results are read back; every other run still has to
+    # run, e.g. one that crashed before its run.parquet was written
+    if resume_dir is not None:
+        remaining_test_case_runs = []
+        for test_case_run in test_case_runs:
+            # the run's folder, the last item of its entry
+            run_dir = test_case_run[4]
+            if file_exists(join_path(run_dir, RUN_RESULTS_FILENAME)):
+                # saved: add its results as if it had just run
+                run_result_df, column_result_df = read_run_results(run_dir)
+                run_result_dfs.append(run_result_df)
+                if column_result_df is not None:
+                    column_result_dfs.append(column_result_df)
+                # call the callback passed by the caller, with the saved run
+                if on_run_finished is not None:
+                    on_run_finished(
+                        run_result_df, len(run_result_dfs), total_runs
+                    )
+            else:
+                # not saved: it still has to run
+                remaining_test_case_runs.append(test_case_run)
+        # run only the remaining test case runs below
+        test_case_runs = remaining_test_case_runs
     # execute the test case runs, max_parallel_runs at a time
     with ThreadPoolExecutor(max_workers=config.max_parallel_runs) as pool:
         futures = [
@@ -483,9 +544,7 @@ def evaluate(
                 column_result_dfs.append(column_result_df)
             # call the callback passed by the caller, with the finished run
             if on_run_finished is not None:
-                on_run_finished(
-                    run_result_df, len(run_result_dfs), len(futures)
-                )
+                on_run_finished(run_result_df, len(run_result_dfs), total_runs)
 
     # ============================================================
     #  COMPUTE PASS RATES
@@ -551,7 +610,7 @@ def evaluate(
     # ============================================================
     # write the per test case results to test_cases.parquet in evaluation_dir
     test_cases_df.lazy().sink_parquet(
-        join_path(evaluation_dir, 'test_cases.parquet')
+        join_path(evaluation_dir, TEST_CASE_RESULTS_FILENAME)
     )
     # add the finish time and the evaluation's result to the summary, and
     # rewrite evaluation.yaml in evaluation_dir with it
