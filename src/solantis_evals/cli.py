@@ -497,6 +497,15 @@ def main(argv: list[str] | None = None) -> int:
             f'{DEFAULT_CONFIG_FILE} in the current folder)'
         ),
     )
+    evaluate_parser.add_argument(
+        '--resume',
+        metavar='EVALUATION_DIR',
+        help=(
+            'continue an interrupted evaluation in its results folder, e.g. '
+            'results/2026-11-28_1400_0.4.0, running only the runs not saved '
+            'yet; the config must match the one it started with'
+        ),
+    )
     args = parser.parse_args(argv)
 
     # ============================================================
@@ -530,6 +539,7 @@ def main(argv: list[str] | None = None) -> int:
         with run_progress.progress:
             result = evaluate(
                 config,
+                resume_dir=args.resume,
                 on_run_started=run_progress.on_run_started,
                 on_run_finished=run_progress.on_run_finished,
             )
