@@ -1,15 +1,57 @@
 """Writes an evaluation's results, to a local folder or to storage."""
 
 import os
+from typing import Any
 
 import fsspec
 import polars as pl
+import yaml
 from fsspec.implementations.local import LocalFileSystem
 
 from solantis_evals.validate_test_cases import join_path
 
 # the file that marks a run as saved, written after the run's other files
 RUN_FILE = 'run.parquet'
+# the file that describes an evaluation, its config and its result
+EVALUATION_FILE = 'evaluation.yaml'
+
+
+def write_evaluation_summary(
+    evaluation_dir: str, summary: dict[str, Any]
+) -> None:
+    """Write an evaluation's summary to evaluation.yaml in its folder.
+
+    evaluate builds the summary and writes it twice. At the start, with
+    result null, so an evaluation that crashes still records the config
+    its runs used, which resuming it checks against. At the end, with
+    result filled in. evaluation.yaml then reads:
+
+        evaluation_id: 2026-11-28_0945_0.4.0
+        harness_version: 0.1.0
+        system_version: 0.4.0
+        started_at: '2026-11-28T09:45:12+00:00'
+        finished_at: '2026-11-28T10:02:40+00:00'   # null until the end
+        config:                                    # the full config used
+          adapter: solantis_harness:fill_table
+          ...
+        result:                                    # null until the end
+          test_cases: 2
+          test_cases_passed: 1
+          generalization_rate: 0.5
+          passed: false
+
+    Args:
+        evaluation_dir: The evaluation's folder, local or a storage address,
+            e.g. 's3://bucket/results/2026-11-28_0945_0.4.0'.
+        summary: The summary evaluate builds, with the keys above.
+
+    Returns:
+        Nothing; evaluation.yaml is written into evaluation_dir.
+    """
+    # auto_mkdir creates the local folder first if it does not exist yet
+    path = join_path(evaluation_dir, EVALUATION_FILE)
+    with fsspec.open(path, 'w', auto_mkdir=True) as file:
+        yaml.safe_dump(summary, file, sort_keys=False)
 
 
 def write_run_results(

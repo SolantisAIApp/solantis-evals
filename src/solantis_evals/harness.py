@@ -122,48 +122,54 @@ def score_run_output(
 
 
 # the columns of run.parquet that describe the run, set by the harness
-RUN_INFO_SCHEMA = {
-    # the evaluation's results folder name, e.g. '2026-11-28_0745_0.4.0'
-    'evaluation_id': pl.String,
-    # the test case's path, e.g. 's3://bucket/test_cases/crm_accounts/v0'
-    'test_case': pl.String,
-    # the run's number within its test case, 1 to runs_per_test_case
-    'run_number': pl.Int64,
-    # the config's system_version, e.g. '0.4.0'
-    'system_version': pl.String,
-    # the version of solantis-evals that scored the run, e.g. '0.1.0'
-    'harness_version': pl.String,
-    # when the harness started and finished the run, adapter call and
-    # scoring included, in UTC
-    'harness_started_at': pl.Datetime('us', 'UTC'),
-    'harness_finished_at': pl.Datetime('us', 'UTC'),
-    # how long the adapter call took, the system's time alone
-    'adapter_seconds': pl.Float64,
-    # the address of the table the adapter returned
-    'output_path': pl.String,
-    # why the run failed, e.g. the adapter raised, or the table could not
-    # be read or did not match the input; empty for a scored run
-    'errors': pl.List(pl.String),
-}
+RUN_INFO_SCHEMA = pl.Schema(
+    {
+        # the evaluation's results folder name, e.g. '2026-11-28_0745_0.4.0'
+        'evaluation_id': pl.String(),
+        # the test case's path, e.g. 's3://bucket/test_cases/crm_accounts/v0'
+        'test_case': pl.String(),
+        # the run's number within its test case, 1 to runs_per_test_case
+        'run_number': pl.Int64(),
+        # the config's system_version, e.g. '0.4.0'
+        'system_version': pl.String(),
+        # the version of solantis-evals that scored the run, e.g. '0.1.0'
+        'harness_version': pl.String(),
+        # when the harness started and finished the run, adapter call and
+        # scoring included, in UTC
+        'harness_started_at': pl.Datetime('us', 'UTC'),
+        'harness_finished_at': pl.Datetime('us', 'UTC'),
+        # how long the adapter call took, the system's time alone
+        'adapter_seconds': pl.Float64(),
+        # the address of the table the adapter returned
+        'output_path': pl.String(),
+        # why the run failed, e.g. the adapter raised, or the table could not
+        # be read or did not match the input; empty for a scored run
+        'errors': pl.List(pl.String()),
+    }
+)
 # the columns of run.parquet that count the cells of each label, and the
 # input's cells with a value
-CELL_COUNTS_SCHEMA = {
-    'correct_count': pl.Int64,
-    'incorrect_count': pl.Int64,
-    'missed_count': pl.Int64,
-    'fabricated_count': pl.Int64,
-    'correctly_unfilled_count': pl.Int64,
-    'changed_count': pl.Int64,
-    'input_not_null_count': pl.Int64,
-}
+CELL_COUNTS_SCHEMA = pl.Schema(
+    {
+        'correct_count': pl.Int64,
+        'incorrect_count': pl.Int64,
+        'missed_count': pl.Int64,
+        'fabricated_count': pl.Int64,
+        'correctly_unfilled_count': pl.Int64,
+        'changed_count': pl.Int64,
+        'input_not_null_count': pl.Int64,
+    }
+)
 # the columns of run.parquet that hold the scores and whether the run passed
-SCORES_SCHEMA = {
-    'accuracy': pl.Float64,
-    'recall': pl.Float64,
-    'fabrication': pl.Float64,
-    'non_destructiveness': pl.Float64,
-    'passed': pl.Boolean,
-}
+SCORES_SCHEMA = pl.Schema(
+    {
+        'accuracy': pl.Float64,
+        'recall': pl.Float64,
+        'fabrication': pl.Float64,
+        'non_destructiveness': pl.Float64,
+        'passed': pl.Boolean,
+    }
+)
 
 
 def execute_run(
@@ -245,13 +251,23 @@ def execute_run(
     )
     # the run's cell counts and scores, or nulls and passed false for a run
     # that was not scored
-    scores_schema = {**CELL_COUNTS_SCHEMA, **SCORES_SCHEMA}
+    scores_schema = pl.Schema({**CELL_COUNTS_SCHEMA, **SCORES_SCHEMA})
     if scored is not None and scored.run_df is not None:
-        scores_df = scored.run_df.select(scores_schema).cast(scores_schema)
+        scores_df = scored.run_df.select(scores_schema.names()).cast(
+            scores_schema
+        )
     else:
         scores_df = pl.DataFrame(
             [{**dict.fromkeys(scores_schema), 'passed': False}],
             schema=scores_schema,
+        )
+    # the run passes only if, besides every column passing, the adapter call
+    # also stayed within max_time_seconds; None is not checked
+    max_seconds = config.thresholds.max_time_seconds
+    if max_seconds is not None:
+        within_time = adapter_run.seconds <= max_seconds
+        scores_df = scores_df.with_columns(
+            pl.col('passed') & pl.lit(within_time)
         )
     row_parts = [run_info_df, scores_df]
     # add the adapter's metadata columns to the run's row, each key prefixed
@@ -265,7 +281,7 @@ def execute_run(
         row_parts.append(pl.DataFrame([metadata]))
     # put the description, the counts and scores, and the metadata side by
     # side into the run's one row
-    run_df = pl.concat(row_parts, how='horizontal')
+    run_df = pl.concat(row_parts, how='horizontal', strict=True)
 
     # the run's keys as columns, added in front of the per-column scores and
     # the failed cells so they join with run.parquet
@@ -280,9 +296,7 @@ def execute_run(
         columns_df = scored.columns_df.select(*key_columns, pl.all())
     failed_cells_lf = None
     if scored is not None and scored.failed_cells_lf is not None:
-        failed_cells_lf = scored.failed_cells_lf.select(
-            *key_columns, pl.all()
-        )
+        failed_cells_lf = scored.failed_cells_lf.select(*key_columns, pl.all())
     # the run's output table, only when outputs are saved with the results
     output_table_lf = None
     if config.save_outputs and scored is not None:
