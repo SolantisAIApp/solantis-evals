@@ -1,13 +1,15 @@
 """Evaluates the outputs of a system against test cases."""
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
+from typing import Any
 
 import polars as pl
 
-from solantis_evals.adapter import SystemOutput, run_adapter
+from solantis_evals.adapter import SystemOutput, import_adapter, run_adapter
 from solantis_evals.compare_cells import (
     apply_accepted_answers,
     combine_tables,
@@ -15,10 +17,20 @@ from solantis_evals.compare_cells import (
     read_accepted_answers,
 )
 from solantis_evals.config import EvalConfig
-from solantis_evals.load_tables import mark_missing, read_table, validate_table
-from solantis_evals.results import write_run_results
+from solantis_evals.errors import ConfigError
+from solantis_evals.load_tables import (
+    load_tables,
+    mark_missing,
+    read_table,
+    validate_table,
+)
+from solantis_evals.results import write_evaluation_summary, write_run_results
 from solantis_evals.scores import score_run
-from solantis_evals.validate_test_cases import TestCase
+from solantis_evals.validate_test_cases import (
+    TestCase,
+    join_path,
+    validate_test_case,
+)
 
 # the labels of the cells written to failed_cells.parquet
 FAILURE_LABELS = ['incorrect', 'missed', 'fabricated', 'changed']
@@ -311,3 +323,209 @@ def execute_run(
         run_dir, run_df, columns_df, failed_cells_lf, output_table_lf
     )
     return run_df
+
+
+@dataclass(frozen=True)
+class EvalResult:
+    """The result of a whole evaluation, every run of every test case.
+
+    Attributes:
+        evaluation_id: The evaluation's results folder name, e.g.
+            '2026-11-28_0945_0.4.0'.
+        evaluation_dir: That folder, local or a storage address.
+        run_results_df: One row per test case run, the rows of all
+            run.parquet files.
+        test_cases_df: Per test case its runs, runs_passed, run_pass_rate
+            and passed, as saved in test_cases.parquet.
+        generalization_rate: The share of the test cases that passed.
+        passed: True when generalization_rate reaches
+            min_generalization_rate.
+    """
+
+    evaluation_id: str
+    evaluation_dir: str
+    run_results_df: pl.DataFrame
+    test_cases_df: pl.DataFrame
+    generalization_rate: float
+    passed: bool
+
+
+def evaluate(
+    config: EvalConfig,
+    on_run_finished: Callable[[pl.DataFrame, int, int], None] | None = None,
+) -> EvalResult:
+    """Run every test case runs_per_test_case times and score the system.
+
+    A test case run is what execute_run does: one adapter call on one test
+    case, its table scored and its results saved.
+
+    Args:
+        config: The configuration.
+        on_run_finished: A function of the caller's, called after each test
+            case run is saved with the run's row, the number of runs
+            finished and the total, e.g. to print progress; None reports
+            nothing.
+
+    Returns:
+        The evaluation's result.
+
+    Raises:
+        ConfigError: The adapter, a test case or its accepted answers can
+            not be used. Raised before any run.
+    """
+    # ============================================================
+    #  PREPARE TEST CASES
+    # ============================================================
+    # validate that the config lists at least one test case
+    if not config.test_cases:
+        raise ConfigError('test_cases is empty: list at least one test case')
+    # validate that the adapter can be imported
+    adapter = import_adapter(config.adapter)
+    test_cases = []
+    for path in config.test_cases:
+        # validate the test case, load its input and ground truth, and
+        # validate that they match
+        test_case = validate_test_case(path)
+        input_lf, truth_lf = load_tables(test_case, config.missing)
+        # validate its accepted answers file, only if it has one
+        if test_case.accepted_answers:
+            read_accepted_answers(test_case.accepted_answers)
+        test_cases.append((test_case, input_lf, truth_lf))
+
+    # ============================================================
+    #  START EVALUATION
+    # ============================================================
+    started_at = datetime.now(UTC)
+    # e.g. '2026-11-28_0945_0.4.0', or '2026-11-28_0945_unversioned'
+    system_version = config.system_version or 'unversioned'
+    evaluation_id = f'{started_at:%Y-%m-%d_%H%M}_{system_version}'
+    evaluation_dir = join_path(config.results_dir, evaluation_id)
+    # write evaluation.yaml with the config now, so a crashed evaluation
+    # still records the config its runs used
+    summary: dict[str, Any] = {
+        'evaluation_id': evaluation_id,
+        'harness_version': version('solantis-evals'),
+        'system_version': config.system_version,
+        'started_at': started_at.isoformat(),
+        'finished_at': None,
+        'config': config.model_dump(mode='json'),
+        'result': None,
+    }
+    write_evaluation_summary(evaluation_dir, summary)
+
+    # ============================================================
+    #  RUN TEST CASES
+    # ============================================================
+    # list every test case run: its test case, the loaded tables, run
+    # number and folder
+    test_case_runs = []
+    for test_case, input_lf, truth_lf in test_cases:
+        # the test case's path without s3:// and '..', e.g.
+        # 's3://my-bucket/test_cases/crm/v0' becomes my-bucket/test_cases/crm/v0
+        path_without_prefix = test_case.path.split('://')[-1]
+        test_case_folder = '/'.join(
+            part
+            for part in path_without_prefix.split('/')
+            if part not in ('', '.', '..')
+        )
+        for run_number in range(1, config.runs_per_test_case + 1):
+            # e.g. <evaluation_dir>/runs/my-bucket/test_cases/crm/v0/run_1
+            run_dir = join_path(
+                evaluation_dir, f'runs/{test_case_folder}/run_{run_number}'
+            )
+            test_case_runs.append(
+                (test_case, input_lf, truth_lf, run_number, run_dir)
+            )
+    run_result_dfs = []
+    # execute the test case runs, max_parallel_runs at a time
+    with ThreadPoolExecutor(max_workers=config.max_parallel_runs) as pool:
+        futures = [
+            pool.submit(
+                execute_run,
+                test_case=test_case,
+                input_lf=input_lf,
+                truth_lf=truth_lf,
+                run_number=run_number,
+                adapter=adapter,
+                run_dir=run_dir,
+                evaluation_id=evaluation_id,
+                config=config,
+            )
+            for test_case, input_lf, truth_lf, run_number, run_dir in (
+                test_case_runs
+            )
+        ]
+        # collect each run's result row as its run finishes
+        for future in as_completed(futures):
+            run_result_df = future.result()
+            run_result_dfs.append(run_result_df)
+            # report the finished run to the caller, e.g. for a progress line
+            if on_run_finished is not None:
+                on_run_finished(
+                    run_result_df, len(run_result_dfs), len(futures)
+                )
+
+    # ============================================================
+    #  COMPUTE PASS RATES
+    # ============================================================
+    # stack the runs' result rows into one table, by test case and run
+    # number
+    run_results_df = pl.concat(run_result_dfs, how='diagonal_relaxed').sort(
+        'test_case', 'run_number'
+    )
+    # aggregate the run results into one row per test case
+    test_cases_df = (
+        run_results_df.group_by('test_case')
+        .agg(
+            # the number of runs of the test case
+            pl.len().alias('runs'),
+            # the number of those runs that passed
+            pl.col('passed').sum().alias('runs_passed'),
+        )
+        .sort('test_case')
+        # the run pass rate, the share of the test case's runs that passed
+        .with_columns(
+            (pl.col('runs_passed') / pl.col('runs')).alias('run_pass_rate')
+        )
+        # the test case passes when its run pass rate reaches
+        # min_run_pass_rate, e.g. 0.67 for 2 of 3 runs fails the default 0.9
+        .with_columns(
+            (pl.col('run_pass_rate') >= config.min_run_pass_rate).alias(
+                'passed'
+            )
+        )
+        # the evaluation's id as the first column, to join with the runs
+        .select(pl.lit(evaluation_id).alias('evaluation_id'), pl.all())
+    )
+    # the generalization rate, the share of the test cases that passed;
+    # the evaluation passes when it reaches min_generalization_rate, e.g.
+    # 1 of 2 test cases gives 0.5, which fails the default 1.0
+    test_cases_passed = int(test_cases_df['passed'].sum())
+    generalization_rate = test_cases_passed / test_cases_df.height
+    passed = generalization_rate >= config.min_generalization_rate
+
+    # ============================================================
+    #  SAVE EVALUATION RESULTS — into evaluation_dir
+    # ============================================================
+    # write the per test case results to test_cases.parquet in evaluation_dir
+    test_cases_df.lazy().sink_parquet(
+        join_path(evaluation_dir, 'test_cases.parquet')
+    )
+    # add the finish time and the evaluation's result to the summary, and
+    # rewrite evaluation.yaml in evaluation_dir with it
+    summary['finished_at'] = datetime.now(UTC).isoformat()
+    summary['result'] = {
+        'test_cases': test_cases_df.height,
+        'test_cases_passed': test_cases_passed,
+        'generalization_rate': generalization_rate,
+        'passed': passed,
+    }
+    write_evaluation_summary(evaluation_dir, summary)
+    return EvalResult(
+        evaluation_id,
+        evaluation_dir,
+        run_results_df,
+        test_cases_df,
+        generalization_rate,
+        passed,
+    )
