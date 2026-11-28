@@ -194,7 +194,7 @@ def execute_run(
     evaluation_id: str,
     config: EvalConfig,
     on_run_started: Callable[[str, int], None] | None = None,
-) -> pl.DataFrame:
+) -> tuple[pl.DataFrame, pl.DataFrame | None]:
     """Run the adapter once on a test case, score its table, save the results.
 
     Args:
@@ -213,7 +213,9 @@ def execute_run(
             number.
 
     Returns:
-        The run as one row, as saved in run.parquet.
+        The run as one row, as saved in run.parquet, and its scores per
+        column, as saved in columns.parquet, or None when the run was not
+        scored.
     """
     # ============================================================
     #  RUN ADAPTER
@@ -329,7 +331,7 @@ def execute_run(
     write_run_results(
         run_dir, run_df, columns_df, failed_cells_lf, output_table_lf
     )
-    return run_df
+    return run_df, columns_df
 
 
 @dataclass(frozen=True)
@@ -342,6 +344,9 @@ class EvalResult:
         evaluation_dir: That folder, local or a storage address.
         run_results_df: One row per test case run, the rows of all
             run.parquet files.
+        column_results_df: One row per column of each scored test case
+            run, the rows of all columns.parquet files; empty when no run
+            was scored.
         test_cases_df: Per test case its runs, runs_passed, the mean of its
             runs' four scores, the median of their adapter_seconds,
             run_pass_rate and passed, as saved in test_cases.parquet.
@@ -353,6 +358,7 @@ class EvalResult:
     evaluation_id: str
     evaluation_dir: str
     run_results_df: pl.DataFrame
+    column_results_df: pl.DataFrame
     test_cases_df: pl.DataFrame
     generalization_rate: float
     passed: bool
@@ -448,6 +454,7 @@ def evaluate(
                 (test_case, input_lf, truth_lf, run_number, run_dir)
             )
     run_result_dfs = []
+    column_result_dfs = []
     # execute the test case runs, max_parallel_runs at a time
     with ThreadPoolExecutor(max_workers=config.max_parallel_runs) as pool:
         futures = [
@@ -467,10 +474,13 @@ def evaluate(
                 test_case_runs
             )
         ]
-        # collect each run's result row as its run finishes
+        # collect each run's result row and per-column scores as its run
+        # finishes; a run that was not scored has no per-column scores
         for future in as_completed(futures):
-            run_result_df = future.result()
+            run_result_df, column_result_df = future.result()
             run_result_dfs.append(run_result_df)
+            if column_result_df is not None:
+                column_result_dfs.append(column_result_df)
             # call the callback passed by the caller, with the finished run
             if on_run_finished is not None:
                 on_run_finished(
@@ -484,6 +494,15 @@ def evaluate(
     # number
     run_results_df = pl.concat(run_result_dfs, how='diagonal_relaxed').sort(
         'test_case', 'run_number'
+    )
+    # stack the runs' per-column scores the same way; empty when no run was
+    # scored
+    column_results_df = (
+        pl.concat(column_result_dfs).sort(
+            'test_case', 'run_number', maintain_order=True
+        )
+        if column_result_dfs
+        else pl.DataFrame()
     )
     # aggregate the run results into one row per test case
     test_cases_df = (
@@ -548,6 +567,7 @@ def evaluate(
         evaluation_id,
         evaluation_dir,
         run_results_df,
+        column_results_df,
         test_cases_df,
         generalization_rate,
         passed,
