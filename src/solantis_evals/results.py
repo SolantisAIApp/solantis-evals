@@ -8,12 +8,22 @@ import polars as pl
 import yaml
 from fsspec.implementations.local import LocalFileSystem
 
-from solantis_evals.validate_test_cases import join_path
+from solantis_evals.errors import ConfigError
+from solantis_evals.validate_test_cases import file_exists, join_path
 
-# the file that marks a run as saved, written after the run's other files
-RUN_FILE = 'run.parquet'
+# the file with a run's results in one row; it marks the run as saved, so it
+# is written after the run's other files
+RUN_RESULTS_FILENAME = 'run.parquet'
+# the file with a run's scores per column
+COLUMN_RESULTS_FILENAME = 'columns.parquet'
+# the file with a run's cells labeled incorrect, missed, fabricated or changed
+FAILED_CELLS_FILENAME = 'failed_cells.parquet'
+# the file with the table a run scored, unless save_outputs is false
+OUTPUT_TABLE_FILENAME = 'output.parquet'
+# the file with an evaluation's results per test case
+TEST_CASE_RESULTS_FILENAME = 'test_cases.parquet'
 # the file that describes an evaluation, its config and its result
-EVALUATION_FILE = 'evaluation.yaml'
+EVALUATION_SUMMARY_FILENAME = 'evaluation.yaml'
 
 
 def write_evaluation_summary(
@@ -49,7 +59,7 @@ def write_evaluation_summary(
         Nothing; evaluation.yaml is written into evaluation_dir.
     """
     # auto_mkdir creates the local folder first if it does not exist yet
-    path = join_path(evaluation_dir, EVALUATION_FILE)
+    path = join_path(evaluation_dir, EVALUATION_SUMMARY_FILENAME)
     with fsspec.open(path, 'w', auto_mkdir=True) as file:
         yaml.safe_dump(summary, file, sort_keys=False)
 
@@ -92,9 +102,9 @@ def write_run_results(
     # columns_df and failed_cells_lf are None for a run that failed before
     # scoring, output_lf is None when save_outputs is false
     for file_name, table in (
-        ('columns.parquet', columns_df),
-        ('failed_cells.parquet', failed_cells_lf),
-        ('output.parquet', output_lf),
+        (COLUMN_RESULTS_FILENAME, columns_df),
+        (FAILED_CELLS_FILENAME, failed_cells_lf),
+        (OUTPUT_TABLE_FILENAME, output_lf),
     ):
         if table is not None:
             # stream the table into the Parquet file, without loading all
@@ -102,9 +112,52 @@ def write_run_results(
             table.lazy().sink_parquet(join_path(run_dir, file_name))
     # write run.parquet last, locally via a temporary file and a rename, so
     # it is never left half written
-    run_path = join_path(run_dir, RUN_FILE)
+    run_path = join_path(run_dir, RUN_RESULTS_FILENAME)
     if local:
         run_df.write_parquet(f'{run_path}.tmp')
         os.replace(f'{run_path}.tmp', run_path)
     else:
         run_df.lazy().sink_parquet(run_path)
+
+
+def read_evaluation_summary(evaluation_dir: str) -> dict[str, Any]:
+    """Read an evaluation's evaluation.yaml, to resume the evaluation.
+
+    Args:
+        evaluation_dir: The evaluation's folder, local or a storage address.
+
+    Returns:
+        The summary write_evaluation_summary wrote, with its config.
+
+    Raises:
+        ConfigError: The folder holds no evaluation.yaml.
+    """
+    path = join_path(evaluation_dir, EVALUATION_SUMMARY_FILENAME)
+    if not file_exists(path):
+        raise ConfigError(
+            f'{evaluation_dir} is not an evaluation folder: it holds no '
+            f'{EVALUATION_SUMMARY_FILENAME}'
+        )
+    with fsspec.open(path, 'r') as file:
+        return yaml.safe_load(file)
+
+
+def read_run_results(run_dir: str) -> tuple[pl.DataFrame, pl.DataFrame | None]:
+    """Read a saved test case run's results back, to resume an evaluation.
+
+    Args:
+        run_dir: The run's folder, local or a storage address.
+
+    Returns:
+        The run's row from run.parquet, and its per-column scores from
+        columns.parquet, or None for a run that was not scored.
+    """
+    run_results_path = join_path(run_dir, RUN_RESULTS_FILENAME)
+    run_df = pl.read_parquet(run_results_path)
+    column_results_path = join_path(run_dir, COLUMN_RESULTS_FILENAME)
+    columns_df = (
+        pl.read_parquet(column_results_path)
+        if file_exists(column_results_path)
+        else None
+    )
+    return run_df, columns_df

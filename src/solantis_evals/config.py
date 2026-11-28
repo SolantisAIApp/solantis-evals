@@ -200,3 +200,40 @@ def load_config(path: str | Path | None = None) -> EvalConfig:
         return EvalConfig.model_validate(settings)
     except ValidationError as error:
         raise ConfigError(describe_errors(error, source)) from error
+
+
+def find_changed_settings(
+    saved_config: dict[str, Any], config: EvalConfig
+) -> list[str]:
+    """Name the settings that differ from those an evaluation started with.
+
+    max_parallel_runs and results_dir may differ, since they do not change
+    an evaluation's results.
+
+    Args:
+        saved_config: The config saved in the evaluation's evaluation.yaml.
+        config: The config the evaluation is resumed with.
+
+    Returns:
+        One text per differing setting, e.g. ['thresholds.min_recall: 0.7 in
+        the evaluation, 0.8 now']; empty when none differs.
+    """
+    changed_settings = []
+    for key, value in config.model_dump(mode='json').items():
+        if key in ('max_parallel_runs', 'results_dir'):
+            continue
+        saved_value = saved_config.get(key)
+        # a group of settings, e.g. thresholds, is compared key by key, so
+        # the message names the one that changed
+        if isinstance(value, dict) and isinstance(saved_value, dict):
+            for nested_key, nested_value in value.items():
+                if saved_value.get(nested_key) != nested_value:
+                    changed_settings.append(
+                        f'{key}.{nested_key}: {saved_value.get(nested_key)} '
+                        f'in the evaluation, {nested_value} now'
+                    )
+        elif saved_value != value:
+            changed_settings.append(
+                f'{key}: {saved_value} in the evaluation, {value} now'
+            )
+    return changed_settings
