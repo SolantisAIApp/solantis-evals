@@ -418,10 +418,12 @@ def print_verdict(result: EvalResult, min_generalization_rate: float) -> None:
             'Generalization rate': [result.generalization_rate],
             'Min generalization rate': [min_generalization_rate],
             'Status': [format_status(result.passed)],
-            'Results': [result.evaluation_dir],
         }
     )
     print_table(verdict_log_df)
+    # the results folder as its own line, so a long path is never cut and
+    # is easy to copy, e.g. for --resume
+    print(f'\nResults: {result.evaluation_dir}')
 
 
 def print_table(log_df: pl.DataFrame) -> None:

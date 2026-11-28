@@ -306,7 +306,13 @@ The settings that control how runs execute and where results go:
 ```bash
 solantis-evals evaluate                       # reads solantis-evals.yaml
 solantis-evals evaluate --config evals.yaml   # reads another file
+solantis-evals evaluate --resume results/2026-11-28_0945_1.2.0
 ```
+
+`--resume` continues an interrupted evaluation in its results folder: it
+keeps the runs that finished and runs only the rest. It stops if the config
+differs from the one the evaluation started with, apart from
+`max_parallel_runs` and `results_dir`.
 
 The config, the adapter and every test case are validated before the first
 run. The command then shows each run as it starts and finishes, and ends
