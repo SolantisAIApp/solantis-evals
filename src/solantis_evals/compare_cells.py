@@ -139,8 +139,8 @@ def label_cells(
     Returns:
         One row per labeled cell, e.g. for id_columns ['id']:
 
-            id  row_number  column  truth  output  label
-            a   0           city    Porto  Faro    incorrect
+            id  row_number  column  input  truth  output  label
+            a   0           city    null   Porto  Faro    incorrect
     """
     # the value columns, found by their __input copy in the combined table
     value_columns = [
@@ -175,13 +175,14 @@ def label_cells(
             .then(pl.lit('changed'))
         )
         # this column's cells as a table with the columns id, row_number,
-        # column, truth, output and label, keeping only the rows with
-        # labeled cells
+        # column, input, truth, output and label, keeping only the rows
+        # with labeled cells
         labeled_lfs.append(
             combined_lf.select(
                 *id_columns,
                 'row_number',
                 pl.lit(name).alias('column'),
+                input_value.cast(pl.String).alias('input'),
                 truth_value.cast(pl.String).alias('truth'),
                 output_value.cast(pl.String).alias('output'),
                 label.alias('label'),

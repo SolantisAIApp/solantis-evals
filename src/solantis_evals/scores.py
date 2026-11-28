@@ -4,13 +4,22 @@ import polars as pl
 
 from solantis_evals.config import ThresholdsConfig
 
-LABEL_COLUMNS = [
+LABELS = [
     'correct',
     'incorrect',
     'missed',
     'fabricated',
     'correctly_unfilled',
     'changed',
+]
+# the count column of each label, in the order of LABELS
+COUNT_COLUMNS = [
+    'correct_count',
+    'incorrect_count',
+    'missed_count',
+    'fabricated_count',
+    'correctly_unfilled_count',
+    'changed_count',
 ]
 
 
@@ -28,13 +37,17 @@ def count_cells(
     Returns:
         One row per column, in the input's order, e.g.
 
-            column  correct  incorrect  missed  fabricated
-            city    2        1          1       1
-            size    0        0          0       0
+            column  correct_count  incorrect_count  missed_count
+            city    2              1                1
+            size    0              0                0
 
-            correctly_unfilled  changed  input_not_null
-            0                   0        1
-            0                   1        6
+            fabricated_count  correctly_unfilled_count  changed_count
+            1                 0                         0
+            0                 0                         1
+
+            input_not_null_count
+            1
+            6
     """
     # all columns but the id columns
     value_columns = [
@@ -46,15 +59,15 @@ def count_cells(
     # count per column, then unpivot it to one row per column
     input_not_null_df = (
         input_lf.select(pl.col(value_columns).is_not_null().sum())
-        .unpivot(variable_name='column', value_name='input_not_null')
+        .unpivot(variable_name='column', value_name='input_not_null_count')
         .collect()
     )
-    # count how often each label occurs in each column
+    # count how often each label occurs in each column, e.g. correct_count
     label_counts_df = (
         labeled_lf.group_by('column')
         .agg(
-            (pl.col('label') == label).sum().alias(label)
-            for label in LABEL_COLUMNS
+            (pl.col('label') == label).sum().alias(f'{label}_count')
+            for label in LABELS
         )
         .collect()
     )
@@ -64,7 +77,7 @@ def count_cells(
         label_counts_df, on='column', how='left', maintain_order='left'
     )
     return counts_df.select(
-        'column', pl.col(LABEL_COLUMNS).fill_null(0), 'input_not_null'
+        'column', pl.col(COUNT_COLUMNS).fill_null(0), 'input_not_null_count'
     )
 
 
@@ -88,9 +101,10 @@ def compute_scores(
     recall, since every fillable cell is missed.
 
     Args:
-        counts_df: A table with the count columns correct, incorrect,
-            missed, fabricated, correctly_unfilled, changed and
-            input_not_null. Scores are computed for each row. Pass one
+        counts_df: A table with the count columns correct_count,
+            incorrect_count, missed_count, fabricated_count,
+            correctly_unfilled_count, changed_count and
+            input_not_null_count. Scores are computed for each row. Pass one
             row per column to get the scores per column, or one row of
             totals to get the scores of the whole table.
         thresholds: The threshold of each score; None is not checked.
@@ -99,21 +113,23 @@ def compute_scores(
         A new table with the counts and the columns accuracy, recall,
         fabrication, non_destructiveness and passed, e.g.
 
-            column  correct  ...  accuracy  recall  fabrication  passed
-            city    2        ...  0.5       0.5     1.0          false
+            column  correct_count  ...  accuracy  recall  fabrication  passed
+            city    2              ...  0.5       0.5     1.0          false
     """
-    correct = pl.col('correct')
+    correct = pl.col('correct_count')
+    incorrect = pl.col('incorrect_count')
+    fabricated = pl.col('fabricated_count')
     # accuracy's denominator, the number of cells the system filled
-    filled = correct + pl.col('incorrect') + pl.col('fabricated')
+    filled = correct + incorrect + fabricated
     # recall's denominator, the number of cells the ground truth has a
     # value for
-    fillable = correct + pl.col('incorrect') + pl.col('missed')
+    fillable = correct + incorrect + pl.col('missed_count')
     # fabrication's denominator, the number of cells the ground truth
     # leaves null
-    must_stay_empty = pl.col('fabricated') + pl.col('correctly_unfilled')
+    must_stay_empty = fabricated + pl.col('correctly_unfilled_count')
     # non_destructiveness's denominator, the number of cells with a value
     # in the input
-    input_not_null = pl.col('input_not_null')
+    input_not_null = pl.col('input_not_null_count')
 
     # compute accuracy, recall, fabrication and non_destructiveness for each
     # row of counts_df, so per column, or for the whole table when counts_df
@@ -126,11 +142,11 @@ def compute_scores(
         pl.when(fillable > 0).then(correct / fillable).alias('recall'),
         # the share of the cells that must stay empty that was filled
         pl.when(must_stay_empty > 0)
-        .then(pl.col('fabricated') / must_stay_empty)
+        .then(fabricated / must_stay_empty)
         .alias('fabrication'),
         # the share of the input's values that was left unchanged
         pl.when(input_not_null > 0)
-        .then(1 - pl.col('changed') / input_not_null)
+        .then(1 - pl.col('changed_count') / input_not_null)
         .alias('non_destructiveness'),
     )
 
@@ -192,20 +208,20 @@ def score_run(
         Two tables. The first holds the scores of the whole table, in one
         row:
 
-            correct  incorrect  missed  fabricated  correctly_unfilled
-            1929     0          0       0           148
+            correct_count  incorrect_count  missed_count  fabricated_count
+            1929           0                0             0
 
-            changed  input_not_null  accuracy  recall  fabrication
-            0        33203           1.0       1.0     0.0
+            correctly_unfilled_count  changed_count  input_not_null_count
+            148                       0              33203
 
-            non_destructiveness  passed
-            1.0                  true
+            accuracy  recall  fabrication  non_destructiveness  passed
+            1.0       1.0     0.0          1.0                  true
 
         The second holds the scores per column of the input, one row each:
 
-            column    correct  incorrect  ...  non_destructiveness  passed
-            industry  472      0          ...  1.0                  true
-            country   499      0          ...  1.0                  true
+            column    correct_count  ...  non_destructiveness  passed
+            industry  472            ...  1.0                  true
+            country   499            ...  1.0                  true
     """
     # count per column of the input how many of its cells are labeled
     # correct, incorrect, missed, fabricated, correctly_unfilled and
