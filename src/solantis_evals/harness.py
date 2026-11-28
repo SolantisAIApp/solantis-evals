@@ -193,6 +193,7 @@ def execute_run(
     run_dir: str,
     evaluation_id: str,
     config: EvalConfig,
+    on_run_started: Callable[[str, int], None] | None = None,
 ) -> pl.DataFrame:
     """Run the adapter once on a test case, score its table, save the results.
 
@@ -207,6 +208,9 @@ def execute_run(
         evaluation_id: The evaluation's results folder name, e.g.
             '2026-11-28_0745_0.4.0'.
         config: The configuration.
+        on_run_started: An optional callback passed by the caller, called
+            when the run starts with the test case's path and the run's
+            number.
 
     Returns:
         The run as one row, as saved in run.parquet.
@@ -215,6 +219,9 @@ def execute_run(
     #  RUN ADAPTER
     # ============================================================
     harness_started_at = datetime.now(UTC)
+    # call the callback passed by the caller, with the run's start
+    if on_run_started is not None:
+        on_run_started(test_case.path, run_number)
     # run the adapter for one test case, giving the SystemOutput it
     # returned, or None and its errors
     adapter_run = run_adapter(adapter, test_case, run_dir)
@@ -335,8 +342,9 @@ class EvalResult:
         evaluation_dir: That folder, local or a storage address.
         run_results_df: One row per test case run, the rows of all
             run.parquet files.
-        test_cases_df: Per test case its runs, runs_passed, run_pass_rate
-            and passed, as saved in test_cases.parquet.
+        test_cases_df: Per test case its runs, runs_passed, the mean of its
+            runs' four scores, the median of their adapter_seconds,
+            run_pass_rate and passed, as saved in test_cases.parquet.
         generalization_rate: The share of the test cases that passed.
         passed: True when generalization_rate reaches
             min_generalization_rate.
@@ -352,6 +360,7 @@ class EvalResult:
 
 def evaluate(
     config: EvalConfig,
+    on_run_started: Callable[[str, int], None] | None = None,
     on_run_finished: Callable[[pl.DataFrame, int, int], None] | None = None,
 ) -> EvalResult:
     """Run every test case runs_per_test_case times and score the system.
@@ -361,10 +370,12 @@ def evaluate(
 
     Args:
         config: The configuration.
-        on_run_finished: A function of the caller's, called after each test
-            case run is saved with the run's row, the number of runs
-            finished and the total, e.g. to print progress; None reports
-            nothing.
+        on_run_started: An optional callback passed by the caller, called
+            when each test case run starts with the test case's path and
+            the run's number.
+        on_run_finished: An optional callback passed by the caller, called
+            when each test case run is saved with the run's row, the number
+            of runs finished and the total.
 
     Returns:
         The evaluation's result.
@@ -450,6 +461,7 @@ def evaluate(
                 run_dir=run_dir,
                 evaluation_id=evaluation_id,
                 config=config,
+                on_run_started=on_run_started,
             )
             for test_case, input_lf, truth_lf, run_number, run_dir in (
                 test_case_runs
@@ -459,7 +471,7 @@ def evaluate(
         for future in as_completed(futures):
             run_result_df = future.result()
             run_result_dfs.append(run_result_df)
-            # report the finished run to the caller, e.g. for a progress line
+            # call the callback passed by the caller, with the finished run
             if on_run_finished is not None:
                 on_run_finished(
                     run_result_df, len(run_result_dfs), len(futures)
@@ -481,6 +493,17 @@ def evaluate(
             pl.len().alias('runs'),
             # the number of those runs that passed
             pl.col('passed').sum().alias('runs_passed'),
+            # the mean of the runs' scores, a typical run's score; runs that
+            # could not be scored have null scores and are left out
+            pl.col('accuracy').mean().alias('mean_accuracy'),
+            pl.col('recall').mean().alias('mean_recall'),
+            pl.col('fabrication').mean().alias('mean_fabrication'),
+            pl.col('non_destructiveness')
+            .mean()
+            .alias('mean_non_destructiveness'),
+            # the median of the runs' adapter times, so one slow run does
+            # not distort it
+            pl.col('adapter_seconds').median().alias('median_adapter_seconds'),
         )
         .sort('test_case')
         # the run pass rate, the share of the test case's runs that passed
