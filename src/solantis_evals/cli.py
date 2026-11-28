@@ -1,12 +1,30 @@
 """The solantis-evals command."""
 
+import argparse
 import sys
+from io import TextIOWrapper
+from pathlib import Path
 
 import polars as pl
+from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
+from rich.theme import Theme
 
-from solantis_evals.config import ThresholdsConfig
-from solantis_evals.harness import EvalResult
+from solantis_evals.config import ThresholdsConfig, load_config
+from solantis_evals.errors import ConfigError
+from solantis_evals.harness import EvalResult, evaluate
 
+# the config file read when no --config is given, in the current folder
+DEFAULT_CONFIG_FILE = 'solantis-evals.yaml'
+# the Solantis brand violet, the progress bar's color
+SOLANTIS_VIOLET = '#8b74e8'
 # the columns of the failed checks table, one row per failed check, e.g.
 # positions/v0, 3, unit_price, recall, 0.000, min 0.70
 FAILED_CHECK_SCHEMA = pl.Schema(
@@ -64,46 +82,99 @@ def format_status(passed: bool) -> str:
     return f'✅ {status}' if passed else f'❌ {status}'
 
 
-def print_run_started(test_case_path: str, run_number: int) -> None:
-    """Print that a test case run started.
+class RunProgress:
+    """The evaluation's progress: a live bar, with a line above it per run.
 
-    Args:
-        test_case_path: The test case's path.
-        run_number: The run's number within the test case, from 1.
+    Its on_run_started and on_run_finished are the callbacks passed to
+    evaluate. The bar shows the runs finished, how many passed and failed,
+    and the time elapsed, e.g.
 
-    Returns:
-        Nothing; prints e.g. 'crm_accounts/v0  run 1  started'.
+        ⠋ Evaluating ━━━━━━╺━━━━━━ 3/6 runs  ✅ PASSED 2  ❌ FAILED 1  0:07:12
     """
-    print(
-        f'{shorten_test_case(test_case_path)}  run {run_number}  started',
-        flush=True,
-    )
 
+    def __init__(self, total_runs: int) -> None:
+        """Set up the bar, not yet shown.
 
-def print_run_finished(
-    run_result_df: pl.DataFrame, finished: int, total: int
-) -> None:
-    """Print that a test case run finished, with its status and time.
+        Args:
+            total_runs: The number of test case runs of the evaluation.
+        """
+        # the bar's parts, left to right: a spinner, its title, the bar,
+        # the runs finished of all runs, the passed and failed counts, and
+        # the time elapsed; the spinner and the bar in the Solantis violet
+        self.progress = Progress(
+            SpinnerColumn(style=SOLANTIS_VIOLET),
+            TextColumn('Evaluating'),
+            BarColumn(
+                complete_style=SOLANTIS_VIOLET, finished_style=SOLANTIS_VIOLET
+            ),
+            MofNCompleteColumn(),
+            TextColumn('runs  {task.fields[counts]}'),
+            TimeElapsedColumn(),
+            # the elapsed time in the terminal's normal color, not yellow
+            console=Console(theme=Theme({'progress.elapsed': 'default'})),
+        )
+        # the bar's one task, the evaluation, with its counts empty at first
+        self.task_id = self.progress.add_task(
+            'evaluating', total=total_runs, counts=''
+        )
+        self.runs_passed = 0
+        self.runs_failed = 0
 
-    Args:
-        run_result_df: The run's result row.
-        finished: The number of runs finished so far.
-        total: The number of runs of the evaluation.
+    def on_run_started(self, test_case_path: str, run_number: int) -> None:
+        """Print, above the bar, that a test case run started.
 
-    Returns:
-        Nothing; prints e.g.
-        '[5/6]  crm_accounts/v0  run 3  ✅ PASSED  212s'.
-    """
-    run = run_result_df.row(0, named=True)
-    line = (
-        f'[{finished}/{total}]  {shorten_test_case(run["test_case"])}  '
-        f'run {run["run_number"]}  {format_status(run["passed"])}  '
-        f'{run["adapter_seconds"]:.0f}s'
-    )
-    # a run that could not be scored also shows its first error
-    if run['errors']:
-        line += f'  {run["errors"][0]}'
-    print(line, flush=True)
+        Args:
+            test_case_path: The test case's path.
+            run_number: The run's number within the test case, from 1.
+
+        Returns:
+            Nothing; prints e.g. 'crm_accounts/v0  run 1  started'.
+        """
+        # markup=False prints the text as it is, without rich's formatting
+        self.progress.console.print(
+            f'{shorten_test_case(test_case_path)}  run {run_number}  started',
+            markup=False,
+            highlight=False,
+        )
+
+    def on_run_finished(
+        self, run_result_df: pl.DataFrame, finished: int, total: int
+    ) -> None:
+        """Print, above the bar, that a test case run finished; move the bar.
+
+        Args:
+            run_result_df: The run's result row.
+            finished: The number of runs finished so far.
+            total: The number of runs of the evaluation.
+
+        Returns:
+            Nothing; prints e.g.
+            '[5/6]  crm_accounts/v0  run 3  ✅ PASSED  212s'.
+        """
+        run = run_result_df.row(0, named=True)
+        line = (
+            f'[{finished}/{total}]  {shorten_test_case(run["test_case"])}  '
+            f'run {run["run_number"]}  {format_status(run["passed"])}  '
+            f'{run["adapter_seconds"]:.0f}s'
+        )
+        # a run that could not be scored also shows its first error
+        if run['errors']:
+            line += f'  {run["errors"][0]}'
+        self.progress.console.print(line, markup=False, highlight=False)
+        # count the run as passed or failed
+        if run['passed']:
+            self.runs_passed += 1
+        else:
+            self.runs_failed += 1
+        # move the bar, and show the counts, passed in green, failed in red
+        self.progress.update(
+            self.task_id,
+            completed=finished,
+            counts=(
+                f'[green]{format_status(True)} {self.runs_passed}[/]  '
+                f'[red]{format_status(False)} {self.runs_failed}[/]'
+            ),
+        )
 
 
 def print_test_cases(result: EvalResult) -> None:
@@ -318,6 +389,133 @@ def print_failed_checks(
     # print it only when a check failed
     if not failed_checks_log_df.is_empty():
         print_table(failed_checks_log_df)
+
+
+def print_verdict(result: EvalResult, min_generalization_rate: float) -> None:
+    """Print whether the evaluation passed, and where its results are.
+
+    Args:
+        result: The evaluation's result.
+        min_generalization_rate: The config's min_generalization_rate.
+
+    Returns:
+        Nothing; prints a one-row table, e.g.
+
+            | Test cases passed | Generalization rate | ... | Status    |
+            | 1 of 2            | 0.500               | ... | ❌ FAILED |
+    """
+    test_cases_passed = int(result.test_cases_df['passed'].sum())
+    # the evaluation's result as one row, from the result and the config
+    verdict_log_df = pl.DataFrame(
+        {
+            'Test cases passed': [
+                f'{test_cases_passed} of {result.test_cases_df.height}'
+            ],
+            'Generalization rate': [result.generalization_rate],
+            'Min generalization rate': [min_generalization_rate],
+            'Status': [format_status(result.passed)],
+            'Results': [result.evaluation_dir],
+        }
+    )
+    print_table(verdict_log_df)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the solantis-evals command.
+
+    Args:
+        argv: The command's arguments, e.g. ['evaluate', '--config',
+            'config.yaml']; None reads them from the command line.
+
+    Returns:
+        The exit code: 0 when the evaluation passed, 1 when it failed, 2
+        when the config, the adapter or a test case can not be used.
+    """
+    # print a character the terminal can not show as ?, instead of failing,
+    # e.g. a column name with an accent in a terminal that is not UTF-8
+    if isinstance(sys.stdout, TextIOWrapper):
+        sys.stdout.reconfigure(errors='replace')
+
+    # ============================================================
+    #  READ ARGUMENTS
+    # ============================================================
+    # the command, its subcommands and their help, shown with --help
+    parser = argparse.ArgumentParser(
+        prog='solantis-evals',
+        description=(
+            'Evaluate a system that fills missing values in tables, '
+            'against test cases with a known ground truth.'
+        ),
+    )
+    commands = parser.add_subparsers(dest='command', required=True)
+    evaluate_parser = commands.add_parser(
+        'evaluate',
+        help='run the system on every test case and score it',
+        description=(
+            'Run the system through its adapter on every test case, as many '
+            'times as the config setting runs_per_test_case says, score '
+            'each output against the ground truth, and save the results to '
+            'the config setting results_dir.'
+        ),
+    )
+    evaluate_parser.add_argument(
+        '--config',
+        default=DEFAULT_CONFIG_FILE,
+        help=(
+            'a YAML file with the settings that differ from the defaults, '
+            'at least adapter and test_cases (default: '
+            f'{DEFAULT_CONFIG_FILE} in the current folder)'
+        ),
+    )
+    args = parser.parse_args(argv)
+
+    # ============================================================
+    #  RUN EVALUATION
+    # ============================================================
+    try:
+        # a missing config file stops the command, naming both ways to
+        # give one
+        if not Path(args.config).exists():
+            raise ConfigError(
+                f'no config found at {args.config}: create '
+                f'{DEFAULT_CONFIG_FILE} or pass --config'
+            )
+        config = load_config(args.config)
+        # what is about to run, as a one-row table
+        print_table(
+            pl.DataFrame(
+                {
+                    'Adapter': [config.adapter],
+                    'Test cases': [len(config.test_cases)],
+                    'Runs per test case': [config.runs_per_test_case],
+                    'Parallel runs': [config.max_parallel_runs],
+                }
+            )
+        )
+        # run it with the progress bar showing, a line above it when each
+        # run starts and finishes
+        run_progress = RunProgress(
+            len(config.test_cases) * config.runs_per_test_case
+        )
+        with run_progress.progress:
+            result = evaluate(
+                config,
+                on_run_started=run_progress.on_run_started,
+                on_run_finished=run_progress.on_run_finished,
+            )
+    # a config, adapter or test case that can not be used stops the command
+    # before any run, with exit code 2
+    except ConfigError as error:
+        print(f'error: {error}', file=sys.stderr)
+        return 2
+
+    # ============================================================
+    #  PRINT RESULTS
+    # ============================================================
+    print_test_cases(result)
+    print_failed_checks(result, config.thresholds)
+    print_verdict(result, config.min_generalization_rate)
+    return 0 if result.passed else 1
 
 
 def print_table(log_df: pl.DataFrame) -> None:

@@ -11,6 +11,7 @@ dependencies = [
     'polars>=1.44.2,<2.0.0',
     'pydantic>=2.11,<3.0',
     'pyyaml>=6.0,<7.0',
+    "rich (>=15.0.0,<16.0.0)",
 ]
 
 # drivers for test cases in cloud storage, e.g. pip install solantis-evals[s3]
