@@ -51,6 +51,8 @@ class EvalConfig(BaseModel):
     missing: MissingConfig
     thresholds: ThresholdsConfig
     runs_per_test_case: int = Field(ge=1)
+    # the maximum number of runs executed concurrently
+    max_parallel_runs: int = Field(ge=1)
     # a test case passes when at least this share of its runs meets every
     # threshold, e.g. 0.9 means 9 of 10 runs
     min_run_pass_rate: float = Field(ge=0, le=1)
@@ -61,7 +63,12 @@ class EvalConfig(BaseModel):
     # the adapter function that runs the system under test, as an object
     # reference, e.g. my_system:fill_table
     adapter: str
-    results_dir: Path
+    # a local folder or a storage address, e.g. s3://my-bucket/evals/results
+    results_dir: str
+    # true copies each scored output table to output.parquet in its run
+    # folder; false records only output_path, the address the adapter
+    # returned, in run.parquet
+    save_outputs: bool
     system_version: str | None
 
     @field_validator('adapter')

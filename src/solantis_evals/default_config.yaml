@@ -46,6 +46,11 @@ thresholds:
 # precisely.
 runs_per_test_case: 3
 
+# How many runs go at once, across all test cases. Raise it to finish sooner,
+# as far as your system's rate limits and costs allow; 1 runs them one after
+# another.
+max_parallel_runs: 2
+
 # A test case passes when its pass rate is at least this value. 0.9 means at
 # least 9 of 10 runs, or all 3 of 3 runs, meet every threshold.
 min_run_pass_rate: 0.9
@@ -67,11 +72,19 @@ test_cases: []
 # your system section.
 adapter: null
 
-# The folder the results are written to, relative to the folder the command
-# is run from. solantis-evals creates it if it does not exist. Each evaluation
-# gets its own folder inside it, named after the date, the time and the
-# system version, e.g. results/2026-11-27_0915_1.2.0/.
+# Where the results are written: a local folder, relative to the folder the
+# command is run from, or a storage address, e.g. s3://my-bucket/evals/results.
+# See the README's Storage access section. Each evaluation gets its own folder
+# inside it, named after the date, the time and the system version, e.g.
+# results/2026-11-27_0915_1.2.0/.
 results_dir: results
+
+# Whether each run's scored table is saved as output.parquet next to its
+# results. Keep it true when your system's output may be deleted, moved or
+# overwritten after the run, e.g. when it writes to a temporary folder. Set it
+# false when the output stays at the address your adapter returns, to keep
+# only that address.
+save_outputs: true
 
 # Your system's version, e.g. '1.2.0' or a git commit. It is written into the
 # name of each evaluation's results folder, into its evaluation.yaml and into

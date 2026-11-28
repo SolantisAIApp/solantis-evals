@@ -22,6 +22,34 @@ For test cases in cloud storage, add the matching extra, `s3`, `gcs` or
 pip install "solantis-evals[s3] @ git+https://github.com/SolantisAIApp/solantis-evals.git"
 ```
 
+### Storage access
+
+Test cases and results can be local or in cloud storage. solantis-evals
+handles no credentials itself: it uses each cloud's standard credential
+chain, so whatever gives your terminal or server access to a bucket gives
+solantis-evals access too.
+
+| Storage | Credentials, first match wins |
+| --- | --- |
+| Amazon S3 | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, a profile set with `AWS_PROFILE` (SSO logins included), or the role of the machine, e.g. an ECS task role |
+| Google Cloud Storage | `gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` pointing to a service account key |
+| Azure Blob Storage | `az login`, or the storage account's environment variables |
+
+The credentials need read access to the test cases, and read, write and
+list access to the results folder; list is used to resume an evaluation.
+For example, on S3:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": ["s3:GetObject", "s3:PutObject", "s3:ListBucket"],
+  "Resource": [
+    "arn:aws:s3:::my-bucket",
+    "arn:aws:s3:::my-bucket/evals/*"
+  ]
+}
+```
+
 ## Test cases
 
 A test case is one folder. It holds the table the system gets, the ground
@@ -242,15 +270,28 @@ the ones Solantis uses. To change settings, write a YAML file with only the
 settings you change; everything else keeps its default:
 
 ```yaml
+adapter: my_system:fill_table
 thresholds:
   min_recall: 0.8
   max_time_seconds: 600
 runs_per_test_case: 10
+max_parallel_runs: 4
 test_cases:
   - test_cases/medicines
   - s3://my-bucket/test_cases/invoices
+results_dir: s3://my-bucket/evals/results
+save_outputs: false
 system_version: 1.2.0
 ```
+
+The settings that control how runs execute and where results go:
+
+| Setting | Default | What it sets |
+| --- | --- | --- |
+| `runs_per_test_case` | `3` | The number of runs per test case |
+| `max_parallel_runs` | `2` | The maximum number of runs executed concurrently. Raise it as far as your system's rate limits and costs allow; `1` runs them sequentially. |
+| `results_dir` | `results` | Where results are written: a local folder, relative to the working directory, or a storage address, see Storage access |
+| `save_outputs` | `true` | `true` saves each scored output table as `output.parquet` in its run's results folder. `false` saves only `output_path`, the address the adapter returned. |
 
 ## Status
 
