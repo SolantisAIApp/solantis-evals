@@ -6,9 +6,10 @@ __pycache__/
 .DS_Store
 .pytest_cache/
 
-# Personal Claude settings and private project notes
+# Personal Claude settings, private project notes and development plans
 .claude/settings.local.json
 CLAUDE.local.md
+docs/plans/
 
 # Claude's scratch work per branch
 claude_scratchpad/
