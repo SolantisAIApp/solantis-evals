@@ -5,3 +5,10 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 .pytest_cache/
+
+# Personal Claude settings and private project notes
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Claude's scratch work per branch
+claude_scratchpad/

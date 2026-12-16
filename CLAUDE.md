@@ -4,14 +4,13 @@ An open-source Python package that evaluates any system that fills missing value
 against versioned test cases with ground truth. It scores accuracy, recall, fabrication,
 non-destructiveness, time, run pass rate and generalization.
 
-Git mode: read-only
-<!-- Switches to "PR workflow" once main has branch protection, required checks and Claude's own
-GitHub identity. -->
+Git mode: PR workflow
 
 @.claude/shared/llm-apps.md
 @.claude/shared/data.md
 <!-- The global rules are copied into .claude/rules/global/ and .claude/shared/, so CI and the
-reviewer see them too. Refresh the copies when ~/.claude changes. -->
+reviewer see them too. Refresh the copies with `update-project` from
+solantis-engineering-playbook. -->
 
 
 ## Commands
