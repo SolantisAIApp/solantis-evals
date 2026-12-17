@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import polars as pl
@@ -27,6 +28,7 @@ from solantis_evals.load_tables import (
 from solantis_evals.results import (
     RUN_RESULTS_FILENAME,
     TEST_CASE_RESULTS_FILENAME,
+    is_local,
     read_evaluation_summary,
     read_run_results,
     write_evaluation_summary,
@@ -232,9 +234,17 @@ def execute_run(
     # call the callback passed by the caller, with the run's start
     if on_run_started is not None:
         on_run_started(test_case.path, run_number)
+    # the adapter writes into a local folder. Results in storage have none, so
+    # it gets a temporary one, kept until the lazily read output is saved
+    temporary_dir = (
+        None
+        if is_local(run_dir)
+        else TemporaryDirectory(prefix='solantis-evals-')
+    )
+    output_dir = run_dir if temporary_dir is None else temporary_dir.name
     # run the adapter for one test case, giving the SystemOutput it
     # returned, or None and its errors
-    adapter_run = run_adapter(adapter, test_case, run_dir)
+    adapter_run = run_adapter(adapter, test_case, output_dir)
     system_output = adapter_run.output
     errors = list(adapter_run.errors)
 
@@ -339,6 +349,8 @@ def execute_run(
     write_run_results(
         run_dir, run_df, columns_df, failed_cells_lf, output_table_lf
     )
+    if temporary_dir is not None:
+        temporary_dir.cleanup()
     return run_df, columns_df
 
 

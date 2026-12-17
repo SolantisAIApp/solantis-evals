@@ -220,6 +220,11 @@ The adapter's arguments:
 `input_path` and `source_paths` are local paths for a local test case and
 storage addresses such as `s3://…` for a test case in storage.
 
+`output_dir` is the run's results folder when `results_dir` is local. When
+`results_dir` is in storage, it is a temporary folder that is deleted once the
+run's results are saved, so keep `save_outputs` on if the adapter writes its
+table there.
+
 The fields of the `SystemOutput` it returns:
 
 | Field | What it is |
