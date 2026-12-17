@@ -220,6 +220,11 @@ The adapter's arguments:
 `input_path` and `source_paths` are local paths for a local test case and
 storage addresses such as `s3://…` for a test case in storage.
 
+`output_dir` is the run's results folder when `results_dir` is local. When
+`results_dir` is in storage, it is a temporary folder that is deleted once the
+run's results are saved, so keep `save_outputs` on if the adapter writes its
+table there.
+
 The fields of the `SystemOutput` it returns:
 
 | Field | What it is |
@@ -288,7 +293,6 @@ test_cases:
   - test_cases/medicines
   - s3://my-bucket/test_cases/invoices
 results_dir: s3://my-bucket/evals/results
-save_outputs: false
 system_version: 1.2.0
 ```
 
@@ -299,7 +303,7 @@ The settings that control how runs execute and where results go:
 | `runs_per_test_case` | `3` | The number of runs per test case |
 | `max_parallel_runs` | `2` | The maximum number of runs executed concurrently. Raise it as far as your system's rate limits and costs allow; `1` runs them sequentially. |
 | `results_dir` | `results` | Where results are written: a local folder, relative to the working directory, or a storage address, see Storage access |
-| `save_outputs` | `true` | `true` saves each scored output table as `output.parquet` in its run's results folder. `false` saves only `output_path`, the address the adapter returned. |
+| `save_outputs` | `true` | `true` saves each scored output table as `output.parquet` in its run's results folder. `false` saves only `output_path`, the address the adapter returned. Keep it `true` when `results_dir` is in storage and the adapter writes into `output_dir`, which is then deleted after the run. |
 
 ## Usage
 

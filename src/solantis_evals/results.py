@@ -64,6 +64,20 @@ def write_evaluation_summary(
         yaml.safe_dump(summary, file, sort_keys=False)
 
 
+def is_local(path: str) -> bool:
+    """Check that a path is on this machine, not in cloud storage.
+
+    Args:
+        path: A local path or a storage address, e.g. 's3://bucket/results'.
+
+    Returns:
+        True for a local path, False for a storage address.
+    """
+    file_system, _ = fsspec.core.url_to_fs(path)
+    local = isinstance(file_system, LocalFileSystem)
+    return local
+
+
 def write_run_results(
     run_dir: str,
     run_df: pl.DataFrame,
@@ -92,8 +106,7 @@ def write_run_results(
     Returns:
         Nothing; the files are written into run_dir.
     """
-    file_system, _ = fsspec.core.url_to_fs(run_dir)
-    local = isinstance(file_system, LocalFileSystem)
+    local = is_local(run_dir)
     # a local run folder is created first, since a file can only be written
     # into an existing folder; storage has no folders to create
     if local:
