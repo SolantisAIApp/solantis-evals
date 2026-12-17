@@ -83,7 +83,8 @@ results_dir: results
 # results. Keep it true when your system's output may be deleted, moved or
 # overwritten after the run, e.g. when it writes to a temporary folder. Set it
 # false when the output stays at the address your adapter returns, to keep
-# only that address.
+# only that address. With results_dir in storage, the folder your adapter gets
+# is temporary, so a table written there is only kept when this is true.
 save_outputs: true
 
 # Your system's version, e.g. '1.2.0' or a git commit. It is written into the
