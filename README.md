@@ -340,7 +340,11 @@ The command's exit codes:
 ### Results
 
 Each evaluation writes a folder into `results_dir`, named after its start
-time and `system_version`:
+time and `system_version`. Each run's folder is named after the last two
+folders of its test case's path, such as `crm_accounts/v0` for
+`s3://bucket/test_cases/crm_accounts/v0`. An evaluation whose test cases share
+these two folders is refused before it starts, because their runs would be
+saved in the same place.
 
 ```text
 results/2026-11-28_0945_1.2.0/

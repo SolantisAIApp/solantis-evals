@@ -384,6 +384,21 @@ class EvalResult:
     passed: bool
 
 
+def shorten_test_case(path: str) -> str:
+    """Shorten a test case's path to its last two folders.
+
+    Args:
+        path: The test case's path, e.g.
+            's3://bucket/offline/test_cases/crm_accounts/v0'.
+
+    Returns:
+        Its name and version, e.g. 'crm_accounts/v0'.
+    """
+    folders = [part for part in path.split('/') if part not in ('', '.', '..')]
+    name = '/'.join(folders[-2:])
+    return name
+
+
 def evaluate(
     config: EvalConfig,
     resume_dir: str | None = None,
@@ -432,6 +447,22 @@ def evaluate(
         if test_case.accepted_answers:
             read_accepted_answers(test_case.accepted_answers)
         test_cases.append((test_case, input_lf, truth_lf))
+    # validate that no two test cases share a name and version, since their
+    # runs would be saved in the same folders
+    paths_by_name: dict[str, list[str]] = {}
+    for test_case, _, _ in test_cases:
+        name = shorten_test_case(test_case.path)
+        paths_by_name.setdefault(name, []).append(test_case.path)
+    shared_names = [
+        f'{name}: {", ".join(paths)}'
+        for name, paths in paths_by_name.items()
+        if len(paths) > 1
+    ]
+    if shared_names:
+        raise ConfigError(
+            'test cases share a name and version, so their runs would be '
+            'saved in the same folder: ' + '; '.join(shared_names)
+        )
 
     # ============================================================
     #  START EVALUATION
@@ -484,18 +515,11 @@ def evaluate(
     # number and folder
     test_case_runs = []
     for test_case, input_lf, truth_lf in test_cases:
-        # the test case's path without s3:// and '..', e.g.
-        # 's3://my-bucket/test_cases/crm/v0' becomes my-bucket/test_cases/crm/v0
-        path_without_prefix = test_case.path.split('://')[-1]
-        test_case_folder = '/'.join(
-            part
-            for part in path_without_prefix.split('/')
-            if part not in ('', '.', '..')
-        )
+        test_case_name = shorten_test_case(test_case.path)
         for run_number in range(1, config.runs_per_test_case + 1):
-            # e.g. <evaluation_dir>/runs/my-bucket/test_cases/crm/v0/run_1
+            # e.g. <evaluation_dir>/runs/crm/v0/run_1
             run_dir = join_path(
-                evaluation_dir, f'runs/{test_case_folder}/run_{run_number}'
+                evaluation_dir, f'runs/{test_case_name}/run_{run_number}'
             )
             test_case_runs.append(
                 (test_case, input_lf, truth_lf, run_number, run_dir)
