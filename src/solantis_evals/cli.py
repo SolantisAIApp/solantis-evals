@@ -19,7 +19,7 @@ from rich.theme import Theme
 
 from solantis_evals.config import ThresholdsConfig, load_config
 from solantis_evals.errors import ConfigError
-from solantis_evals.harness import EvalResult, evaluate
+from solantis_evals.harness import EvalResult, evaluate, shorten_test_case
 
 # the config file read when no --config is given, in the current folder
 DEFAULT_CONFIG_FILE = 'solantis-evals.yaml'
@@ -49,19 +49,6 @@ TEST_CASE_AND_RUN_COLUMNS = [
     .alias('Test case'),
     pl.col('run_number').alias('Run'),
 ]
-
-
-def shorten_test_case(path: str) -> str:
-    """Shorten a test case's path to its last two folders, for the terminal.
-
-    Args:
-        path: The test case's path, e.g.
-            's3://bucket/offline/test_cases/crm_accounts/v0'.
-
-    Returns:
-        Its last two folders, e.g. 'crm_accounts/v0'.
-    """
-    return '/'.join(path.rstrip('/').split('/')[-2:])
 
 
 def format_status(passed: bool) -> str:
